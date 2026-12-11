@@ -95,7 +95,7 @@ namespace Chalmers.ILL
             var membersPath = Path.Combine(config.DataPath, "members.json");
             services.AddSingleton(_ => new FileMembershipProvider(
                 () => MemberFileStore.Load(membersPath),
-                accounts => MemberFileStore.Save(accounts, membersPath)));
+                mutate => MemberFileStore.Update(membersPath, mutate)));
             services.AddSingleton(_ => new FileRoleProvider(() => MemberFileStore.Load(membersPath)));
 
             // Create all our singleton type instances.
@@ -116,7 +116,7 @@ namespace Chalmers.ILL
             services.AddSingleton<IMemberInfoManager>(new MemberInfoManager());
             services.AddSingleton<IMemberAdminService>(new MemberAdminService(
                 () => MemberFileStore.Load(membersPath),
-                accounts => MemberFileStore.Save(accounts, membersPath)));
+                mutate => MemberFileStore.Update(membersPath, mutate)));
             services.AddSingleton<IOrderItemManager>(orderItemManager);
             services.AddSingleton<IAutomaticMailSendingEngine>(new AutomaticMailSendingEngine(orderItemSearcher, templateService, orderItemManager, mailService));
             services.AddSingleton<IMailService>(mailService);

@@ -102,7 +102,12 @@ namespace Chalmers.ILL.Tests.Members
         {
             return new FileMembershipProvider(
                 () => new List<MemberAccount>(accounts),
-                a => capture.Saved = a);
+                mutate =>
+                {
+                    var list = new List<MemberAccount>(accounts);
+                    mutate(list);
+                    capture.Saved = list;
+                });
         }
 
         private class SaveCapture

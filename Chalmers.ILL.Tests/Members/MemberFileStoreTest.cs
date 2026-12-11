@@ -1,3 +1,6 @@
+using Newtonsoft.Json;
+using System.Threading.Tasks;
+using System.Linq;
 using System.Collections.Generic;
 using System.IO;
 using Chalmers.ILL.Members;
@@ -79,6 +82,47 @@ namespace Chalmers.ILL.Tests.Members
             var leftoverTempFiles = Directory.GetFiles(directory, Path.GetFileName(_path) + ".*.tmp");
 
             Assert.AreEqual(0, leftoverTempFiles.Length);
+        }
+
+        [TestMethod]
+        public void Update_UnreadableFile_ThrowsAndLeavesTheFileAlone()
+        {
+            File.WriteAllText(_path, "not json");
+
+            Assert.ThrowsException<JsonReaderException>(() =>
+                MemberFileStore.Update(_path, accounts => accounts.Add(new MemberAccount { Login = "new" })));
+
+            Assert.AreEqual("not json", File.ReadAllText(_path));
+        }
+
+        [TestMethod]
+        public void Update_EmptyFile_ThrowsAndLeavesTheFileAlone()
+        {
+            File.WriteAllText(_path, "");
+
+            Assert.ThrowsException<InvalidDataException>(() =>
+                MemberFileStore.Update(_path, accounts => accounts.Add(new MemberAccount { Login = "new" })));
+
+            Assert.AreEqual("", File.ReadAllText(_path));
+        }
+
+        [TestMethod]
+        public void Update_MissingFile_StartsFromNoAccounts()
+        {
+            MemberFileStore.Update(_path, accounts => accounts.Add(new MemberAccount { Login = "first" }));
+
+            Assert.AreEqual("first", MemberFileStore.Load(_path).Single().Login);
+        }
+
+        [TestMethod]
+        public void Update_ManyAtOnce_NoChangeIsLost()
+        {
+            MemberFileStore.Save(new List<MemberAccount>(), _path);
+
+            Parallel.For(0, 40, i =>
+                MemberFileStore.Update(_path, accounts => accounts.Add(new MemberAccount { Login = "user" + i })));
+
+            Assert.AreEqual(40, MemberFileStore.Load(_path).Count);
         }
     }
 }

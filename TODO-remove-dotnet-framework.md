@@ -2892,9 +2892,13 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
 
 ### Lagring
 
-- [ ] **Medlemslagringen kan tömmas** — `MemberFileStore.Load` returnerar `[]` vid läsfel, så ett
+- [x] **Medlemslagringen kan tömmas** — `MemberFileStore.Load` returnerar `[]` vid läsfel, så ett
   tillfälligt diskfel under `CreateMember` sparar en fil med bara det nya kontot; låset täcker inte
   hela läs–ändra–skriv. Lägg till `Update(Func<…>)` under låset och kasta vid läsfel.
+  Gjort 2026-12-11: `MemberFileStore.Update(path, mutate)` läser, ändrar och skriver under ett lås
+  och kastar om filen finns men inte går att läsa (eller är tom); `MemberAdminService` och
+  `FileMembershipProvider.ChangePassword` går via den. `Load` (inloggning, roller) ger fortfarande
+  `[]` med loggat fel. `MemberFileStoreTest`.
 - [ ] **Indexfel efter sparad fil** — `FileOrderItemManager.cs:1156-1164`: kastar `Added` registreras
   aldrig OrderId, och mailhämtningen skapar ordern igen. Registrera först; indexering best-effort.
   *Delvis 2026-12-11: OrderId registreras nu före indexeringen (`Save`). Kvar: att indexfel inte ska

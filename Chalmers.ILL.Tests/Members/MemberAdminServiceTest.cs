@@ -108,7 +108,12 @@ namespace Chalmers.ILL.Tests.Members
         private static Holder<List<MemberAccount>> MakeService(out MemberAdminService service, params MemberAccount[] accounts)
         {
             var holder = new Holder<List<MemberAccount>>();
-            service = new MemberAdminService(() => new List<MemberAccount>(accounts), a => holder.Value = a);
+            service = new MemberAdminService(() => new List<MemberAccount>(accounts), mutate =>
+            {
+                var list = new List<MemberAccount>(accounts);
+                mutate(list);
+                holder.Value = list;
+            });
             return holder;
         }
 

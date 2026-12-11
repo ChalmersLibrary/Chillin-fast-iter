@@ -24,12 +24,13 @@ namespace Chalmers.ILL.Members
             }));
 
         private readonly Func<List<MemberAccount>> _loadAccounts;
-        private readonly Action<List<MemberAccount>> _saveAccounts;
+        private readonly Action<Action<List<MemberAccount>>> _updateAccounts;
 
-        public FileMembershipProvider(Func<List<MemberAccount>> loadAccounts, Action<List<MemberAccount>> saveAccounts)
+        // updateAccounts: read, change and write the accounts as one step (MemberFileStore.Update).
+        public FileMembershipProvider(Func<List<MemberAccount>> loadAccounts, Action<Action<List<MemberAccount>>> updateAccounts)
         {
             _loadAccounts = loadAccounts;
-            _saveAccounts = saveAccounts;
+            _updateAccounts = updateAccounts;
         }
 
         public bool ValidateUser(string username, string password)
@@ -42,14 +43,22 @@ namespace Chalmers.ILL.Members
 
         public bool ChangePassword(string username, string oldPassword, string newPassword)
         {
-            var accounts = _loadAccounts();
-            var account = accounts.FirstOrDefault(a => IsMatch(a, username));
-            if (account == null || string.IsNullOrEmpty(account.PasswordHash) || !Verify(account, oldPassword))
+            // A wrong password writes nothing (checked again under the lock below).
+            var current = FindAccount(username);
+            if (current == null || string.IsNullOrEmpty(current.PasswordHash) || !Verify(current, oldPassword))
                 return false;
 
-            account.PasswordHash = _hasher.HashPassword(account, newPassword);
-            _saveAccounts(accounts);
-            return true;
+            var changed = false;
+            _updateAccounts(accounts =>
+            {
+                var account = accounts.FirstOrDefault(a => IsMatch(a, username));
+                if (account == null || string.IsNullOrEmpty(account.PasswordHash) || !Verify(account, oldPassword))
+                    return;
+
+                account.PasswordHash = _hasher.HashPassword(account, newPassword);
+                changed = true;
+            });
+            return changed;
         }
 
         private static bool Verify(MemberAccount account, string password) =>
