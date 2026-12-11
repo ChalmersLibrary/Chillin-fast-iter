@@ -2768,10 +2768,16 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
 
 ### Hög prioritet
 
-- [ ] **Härda utlämningen av bilagor** — `MediaItemSurfaceController.GetMediaItem`. Skicka
+- [x] **Härda utlämningen av bilagor** — `MediaItemSurfaceController.GetMediaItem`. Skicka
   `X-Content-Type-Options: nosniff`, visa bara en lista säkra typer inline (pdf, bilder, text/plain)
   och lämna ut allt annat som nedladdning. Kontrollera i fas 11 att PDF fortfarande öppnas i
   webbläsaren.
+  Gjort 2026-12-10: alltid `nosniff`; pdf, png/jpeg/gif/tiff/bmp/webp och text/plain inline, allt
+  annat (även saknad eller oläslig typ) som `application/octet-stream` med `attachment`. Filnamnet
+  skickas som `filename*` (UTF-8), så å/ä/ö överlever. Enhetstester i `MediaItemControllersTest`,
+  e2e IMPORT-004 kontrollerar headrarna mot den körande appen. Filnamnet i knapparna efter
+  uppladdning escapas nu också (`uploadDocument`). Kvar till fas 11: att PDF faktiskt visas i
+  webbläsaren och en bilaga av annan typ laddas ned.
 - [ ] **`UpdateDate` uppdateras aldrig vid sparning** — `FileOrderItemManager.Flush` (rad ~1147).
   Sätts bara vid skapande (rad 719, 1131); `OrderItemsDbContext.SaveChanges` satte den förr vid varje
   ändring. Följd: `AnonymizeOldOrderItems` (`updateDate:[* TO now-1y]`) anonymiserar en order ett år

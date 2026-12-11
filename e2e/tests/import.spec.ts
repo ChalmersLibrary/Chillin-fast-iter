@@ -56,6 +56,47 @@ test.describe("import", () => {
     await expect(again.details.getByTestId("order-open-delivery")).toContainText("1");
   });
 
+  test("IMPORT-004: an attachment opens in the browser only if its type is safe to show there", async ({ ownApp, guard }) => {
+    guard.allow(/Successfully sent new order/);
+    const { page } = await ownApp();
+    const reference = await createOrderThroughMail(page, "e2e-import-004");
+
+    const list = new OrderListPage(page);
+    await list.goto();
+    const row = list.row(reference);
+    await row.open();
+    await row.setType("Artikel");
+    await row.details.getByTestId("order-open-delivery").click();
+    await expect(page.getByTestId("deliver-now")).toBeVisible();
+    await page.locator("#delivery-type-dropdown").first().click();
+    await page.locator('a[data-delivery-type="epost"]').first().click();
+    await expect(page.locator("#hidden-file-upload")).toBeAttached();
+
+    const served = async (name: string, mimeType: string, buffer: Buffer) => {
+      const uploaded = page.waitForResponse((r) => r.url().includes("/ImportDocumentSurface/ImportFromData"));
+      await page.locator("#hidden-file-upload").setInputFiles({ name, mimeType, buffer });
+      expect((await (await uploaded).json()).Success, "the upload was refused").toBeTruthy();
+      const link = await page
+        .locator("#attachments-group .btn-group", { hasText: name })
+        .locator(".btn-view-attachment")
+        .getAttribute("data-link");
+      expect(link, "the attachment has no link").toBeTruthy();
+      const response = await page.request.get(link!);
+      expect(response.ok()).toBeTruthy();
+      return response.headers();
+    };
+
+    const pdf = await served("e2e-artikel.pdf", "application/pdf", A_TINY_PDF);
+    expect(pdf["content-type"]).toBe("application/pdf");
+    expect(pdf["content-disposition"]).toMatch(/^inline/);
+    expect(pdf["x-content-type-options"]).toBe("nosniff");
+
+    const html = await served("e2e-sida.html", "text/html", Buffer.from("<p>hej</p>"));
+    expect(html["content-type"]).toBe("application/octet-stream");
+    expect(html["content-disposition"]).toMatch(/^attachment/);
+    expect(html["x-content-type-options"]).toBe("nosniff");
+  });
+
   test("IMPORT-003: uploading needs the order's lock", async ({ ownApp, guard }) => {
     guard.allow(/Successfully sent new order/);
     const { page, newSession } = await ownApp();

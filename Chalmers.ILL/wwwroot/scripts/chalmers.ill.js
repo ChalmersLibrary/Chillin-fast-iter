@@ -387,21 +387,22 @@ function uploadDocument(nodeId, name, data) {
     $.post("/ImportDocumentSurface/ImportFromData", { orderItemNodeId: nodeId, filename: name, data: data }).done(function (json) {
         if (json.Success) {
             var msgArr = json.Message.split(";", 2);
+            var safeName = escapeHtml(name);
             if ($(".drm-warning").length > 0) {
                 $("#attachments-group").append("<div class=\"btn-group\">\n" +
-                        "<button type=\"button\" class=\"btn btn-default btn-attach-attachment btn-info active\" onclick=\"toggleDocumentSendStatus(this);\" data-media-id=\"" + msgArr[0] + "\">" + name + " <span class=\"glyphicon glyphicon-paperclip\"></span></button>\n" +
+                        "<button type=\"button\" class=\"btn btn-default btn-attach-attachment btn-info active\" onclick=\"toggleDocumentSendStatus(this);\" data-media-id=\"" + msgArr[0] + "\">" + safeName + " <span class=\"glyphicon glyphicon-paperclip\"></span></button>\n" +
                         "<button type=\"button\" class=\"btn btn-default btn-view-attachment btn-danger\" onclick=\"openDocument(this);\" data-link=\"" + msgArr[1] + "\"><span class=\"glyphicon glyphicon-search\"></span></button>\n" +
                     "</div>\n");
-                $("#attachments-group2").append("<button type=\"button\" class=\"btn btn-default btn-view-attachment btn-danger\" onclick=\"openDocument(this);\" data-link=\"" + msgArr[1] + "\" data-media-id=\"" + msgArr[0] + "\">" + name + " <span class=\"glyphicon glyphicon-search\"></span></button>");
+                $("#attachments-group2").append("<button type=\"button\" class=\"btn btn-default btn-view-attachment btn-danger\" onclick=\"openDocument(this);\" data-link=\"" + msgArr[1] + "\" data-media-id=\"" + msgArr[0] + "\">" + safeName + " <span class=\"glyphicon glyphicon-search\"></span></button>");
                 $("#attachment-counter1").text(parseInt($("#attachment-counter1").text()) + 1);
             }
             else
             {
                 $("#attachments-group").append("<div class=\"btn-group\">\n" +
-                        "<button type=\"button\" class=\"btn btn-default btn-attach-attachment btn-info active\" onclick=\"toggleDocumentSendStatus(this);\" data-media-id=\"" + msgArr[0] + "\">" + name + " <span class=\"glyphicon glyphicon-paperclip\"></span></button>\n" +
+                        "<button type=\"button\" class=\"btn btn-default btn-attach-attachment btn-info active\" onclick=\"toggleDocumentSendStatus(this);\" data-media-id=\"" + msgArr[0] + "\">" + safeName + " <span class=\"glyphicon glyphicon-paperclip\"></span></button>\n" +
                         "<button type=\"button\" class=\"btn btn-default btn-view-attachment\" onclick=\"openDocument(this);\" data-link=\"" + msgArr[1] + "\"><span class=\"glyphicon glyphicon-search\"></span></button>\n" +
                     "</div>\n");
-                $("#attachments-group2").append("<button type=\"button\" class=\"btn btn-default btn-view-attachment\" onclick=\"openDocument(this);\" data-link=\"" + msgArr[1] + "\" data-media-id=\"" + msgArr[0] + "\">" + name + " <span class=\"glyphicon glyphicon-search\"></span></button>");
+                $("#attachments-group2").append("<button type=\"button\" class=\"btn btn-default btn-view-attachment\" onclick=\"openDocument(this);\" data-link=\"" + msgArr[1] + "\" data-media-id=\"" + msgArr[0] + "\">" + safeName + " <span class=\"glyphicon glyphicon-search\"></span></button>");
                 $("#attachment-counter1").text(parseInt($("#attachment-counter1").text()) + 1);
             }
         }

@@ -96,6 +96,7 @@ allt som gäller så länge appen körs på en enda instans, men inte mer än s�
 | INBOX-003 | Ett mail som inte är en beställning blir ingen halvskapad order | `tests/inbox.spec.ts` |
 | IMPORT-001 | Uppladdat dokument bifogas ordern och räknas | `tests/import.spec.ts` |
 | IMPORT-003 | Uppladdning kräver orderns lås | `tests/import.spec.ts` |
+| IMPORT-004 | En bilaga öppnas i webbläsaren bara om typen är säker att visa där (PDF), annars laddas den ned | `tests/import.spec.ts` |
 | SET-006 | Ett leverantörsnamn som använts på en order erbjuds på nästa | `tests/providers.spec.ts` |
 | SET-008 | Ändrade roller gäller vid kontots nästa inloggning | `tests/settings.spec.ts` |
 | SET-010 | Ett fel i kontoadmin släpper busy-overlayen (regression f1bd8bf) | `tests/settings.spec.ts` |

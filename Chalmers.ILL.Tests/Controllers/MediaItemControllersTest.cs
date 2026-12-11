@@ -49,6 +49,67 @@ namespace Chalmers.ILL.Tests.Controllers
             Assert.IsInstanceOfType(result, typeof(FileResult));
         }
 
+        // Attachments come from incoming mail and from ImportFromUrl, so their stored Content-Type is
+        // chosen by someone outside the library. Only a short list of types may be shown in the
+        // browser; everything else is handed out as a download, and the browser must never sniff.
+
+        [DataTestMethod]
+        [DataRow("application/pdf", "application/pdf")]
+        [DataRow("APPLICATION/PDF", "application/pdf")]
+        [DataRow("image/png", "image/png")]
+        [DataRow("image/jpeg", "image/jpeg")]
+        [DataRow("image/gif", "image/gif")]
+        [DataRow("text/plain; charset=utf-8", "text/plain; charset=utf-8")]
+        public void GetMediaItem_SafeType_IsShownInline(string stored, string served)
+        {
+            var (result, response) = GetMediaItemWith(stored, "artikel.pdf");
+
+            Assert.AreEqual(served, result.ContentType);
+            StringAssert.StartsWith(response.Headers["Content-Disposition"].ToString(), "inline");
+            Assert.AreEqual("nosniff", response.Headers["X-Content-Type-Options"].ToString());
+        }
+
+        [DataTestMethod]
+        [DataRow("text/html")]
+        [DataRow("text/html; charset=utf-8")]
+        [DataRow("image/svg+xml")]
+        [DataRow("application/xhtml+xml")]
+        [DataRow("text/xml")]
+        [DataRow("application/octet-stream")]
+        [DataRow("application/vnd.openxmlformats-officedocument.wordprocessingml.document")]
+        [DataRow("not a media type")]
+        [DataRow("")]
+        [DataRow(null)]
+        public void GetMediaItem_OtherType_IsDownloadedAsOctetStream(string stored)
+        {
+            var (result, response) = GetMediaItemWith(stored, "artikel.pdf");
+
+            Assert.AreEqual("application/octet-stream", result.ContentType);
+            StringAssert.StartsWith(response.Headers["Content-Disposition"].ToString(), "attachment");
+            Assert.AreEqual("nosniff", response.Headers["X-Content-Type-Options"].ToString());
+        }
+
+        [TestMethod]
+        public void GetMediaItem_NonAsciiName_KeepsTheNameForTheBrowser()
+        {
+            var (_, response) = GetMediaItemWith("application/pdf", "Ärende åäö.pdf");
+
+            var disposition = response.Headers["Content-Disposition"].ToString();
+            StringAssert.Contains(disposition, "filename*=UTF-8''%C3%84rende%20%C3%A5%C3%A4%C3%B6.pdf");
+        }
+
+        private static (FileStreamResult, HttpResponse) GetMediaItemWith(string contentType, string name)
+        {
+            var item = new MediaItemModel { Name = name, Data = new MemoryStream(new byte[] { 1, 2, 3 }), ContentType = contentType };
+            var controller = new MediaItemSurfaceController(new StubMediaItemManager(getOne: item));
+            SetHttpContext(controller);
+
+            var result = controller.GetMediaItem("123") as FileStreamResult;
+
+            Assert.IsNotNull(result, "expected a file, not a JSON error");
+            return (result, controller.Response);
+        }
+
         // --- ImportDocumentSurfaceController ---
 
         [TestMethod]
