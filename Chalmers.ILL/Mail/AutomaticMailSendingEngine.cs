@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Chalmers.ILL.Templates;
 using Chalmers.ILL.Models.Mail;
 using Chalmers.ILL.OrderItems;
@@ -50,33 +51,17 @@ namespace Chalmers.ILL.Mail
 
                 if (status.Contains("Utlånad") || status.Contains("Krävd"))
                 {
-                    if (status.Contains("Utlånad") && now.Date == dueDate.AddDays(-5).Date)
+                    var reminder = ReminderDue(status, dueDate, now);
+                    if (reminder != null)
                     {
-                        delayedMailOperation.Mail.message = _templateService.GetTemplateData("CourtesyNoticeMailTemplate", _orderItemManager.GetOrderItem(orderItem.NodeId));
-                        delayedMailOperation.LogMessages.Add(new LogMessage("MAIL_NOTE", "Skickat automatiskt \"courtesy notice\" till " + delayedMailOperation.Mail.recipientEmail));
-                        delayedMailOperation.LogMessages.Add(new LogMessage("MAIL", delayedMailOperation.Mail.message));
-                        delayedMailOperation.ShouldBeProcessed = true;
-                    }
-                    else if (status.Contains("Utlånad") && now.Date == dueDate.AddDays(1).Date)
-                    {
-                        delayedMailOperation.Mail.message = _templateService.GetTemplateData("LoanPeriodOverMailTemplate", _orderItemManager.GetOrderItem(orderItem.NodeId));
-                        delayedMailOperation.LogMessages.Add(new LogMessage("MAIL_NOTE", "Skickat automatiskt påminnelsemail nummer ett till " + delayedMailOperation.Mail.recipientEmail));
-                        delayedMailOperation.LogMessages.Add(new LogMessage("MAIL", delayedMailOperation.Mail.message));
-                        delayedMailOperation.ShouldBeProcessed = true;
-                    }
-                    else if (now.Date == dueDate.AddDays(5).Date)
-                    {
-                        delayedMailOperation.Mail.message = _templateService.GetTemplateData("LoanPeriodReallyOverMailTemplate", _orderItemManager.GetOrderItem(orderItem.NodeId));
-                        delayedMailOperation.LogMessages.Add(new LogMessage("MAIL_NOTE", "Skickat automatiskt påminnelsemail nummer två till " + delayedMailOperation.Mail.recipientEmail));
-                        delayedMailOperation.LogMessages.Add(new LogMessage("MAIL", delayedMailOperation.Mail.message));
-                        delayedMailOperation.ShouldBeProcessed = true;
-                    }
-                    else if (now.Date == dueDate.AddDays(10).Date)
-                    {
-                        delayedMailOperation.Mail.message = _templateService.GetTemplateData("LoanPeriodReallyReallyOverMailTemplate", _orderItemManager.GetOrderItem(orderItem.NodeId));
-                        delayedMailOperation.LogMessages.Add(new LogMessage("MAIL_NOTE", "Skickat automatiskt påminnelsemail nummer tre till " + delayedMailOperation.Mail.recipientEmail));
-                        delayedMailOperation.LogMessages.Add(new LogMessage("MAIL", delayedMailOperation.Mail.message));
-                        delayedMailOperation.ShouldBeProcessed = true;
+                        var fullOrderItem = _orderItemManager.GetOrderItem(orderItem.NodeId);
+                        if (!AlreadySent(fullOrderItem, reminder))
+                        {
+                            delayedMailOperation.Mail.message = _templateService.GetTemplateData(reminder.Template, fullOrderItem);
+                            delayedMailOperation.LogMessages.Add(new LogMessage("MAIL_NOTE", reminder.Note + " till " + delayedMailOperation.Mail.recipientEmail));
+                            delayedMailOperation.LogMessages.Add(new LogMessage("MAIL", delayedMailOperation.Mail.message));
+                            delayedMailOperation.ShouldBeProcessed = true;
+                        }
                     }
                     else if (now.Date >= dueDate.AddDays(17).Date)
                     {
@@ -179,6 +164,53 @@ namespace Chalmers.ILL.Mail
                 businessDaysAddCount += 1;
             }
             return res;
+        }
+
+        // The courtesy notice and the three reminders. Each is due from its day after the due date
+        // and may be caught up for a couple of days (the daily run was skipped: an outage, a
+        // search index rebuild), but never into the next one's period - a patron gets the latest
+        // applicable mail, not a backlog. The courtesy notice is only sent on its own day, as
+        // before: a loan shorter than five days never got one, and its text may say so.
+        // Whether a mail was already sent for this loan period is read from the order's own
+        // MAIL_NOTE log entries (migrated with the orders, kept by anonymization), so running the
+        // job twice in a day, or right after go-live, sends nothing twice. Until 2026-12 the rule
+        // was "today is exactly the day": a missed run meant a missed reminder.
+        private sealed class Reminder
+        {
+            public string Template;
+            public string Note;
+            public DateTime From;
+        }
+
+        private const int CatchUpDays = 2;
+
+        private static Reminder ReminderDue(string status, DateTime dueDate, DateTime now)
+        {
+            var today = now.Date;
+            var due = dueDate.Date;
+            var onLoan = status.Contains("Utlånad");
+
+            if (onLoan && today == due.AddDays(-5))
+                return new Reminder { Template = "CourtesyNoticeMailTemplate", Note = "Skickat automatiskt \"courtesy notice\"", From = due.AddDays(-5) };
+
+            var reminders = new[]
+            {
+                (onLoan, From: due.AddDays(1), Next: due.AddDays(5), Template: "LoanPeriodOverMailTemplate", Note: "Skickat automatiskt påminnelsemail nummer ett"),
+                (true, From: due.AddDays(5), Next: due.AddDays(10), Template: "LoanPeriodReallyOverMailTemplate", Note: "Skickat automatiskt påminnelsemail nummer två"),
+                (true, From: due.AddDays(10), Next: due.AddDays(17), Template: "LoanPeriodReallyReallyOverMailTemplate", Note: "Skickat automatiskt påminnelsemail nummer tre"),
+            };
+            foreach (var r in reminders)
+            {
+                if (r.Item1 && today >= r.From && today < r.Next && today <= r.From.AddDays(CatchUpDays))
+                    return new Reminder { Template = r.Template, Note = r.Note, From = r.From };
+            }
+            return null;
+        }
+
+        private static bool AlreadySent(OrderItemModel orderItem, Reminder reminder)
+        {
+            return orderItem?.LogItemsList != null && orderItem.LogItemsList.Any(l =>
+                l.Type == "MAIL_NOTE" && l.Message != null && l.Message.StartsWith(reminder.Note) && l.CreateDate.Date >= reminder.From);
         }
 
         #region Private methods.

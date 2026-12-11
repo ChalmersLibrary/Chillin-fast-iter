@@ -18,7 +18,7 @@ namespace Chalmers.ILL.Tests.Mail
             return new StubOrderItemSearcher(fakeSearchResults);
         }
 
-        private IAutomaticMailSendingEngine SetupAutomaticMailSendingEngine(string status, DateTime dueDate, DateTime deliveryDate, AutomaticMailSendTestResult result)
+        private IAutomaticMailSendingEngine SetupAutomaticMailSendingEngine(string status, DateTime dueDate, DateTime deliveryDate, AutomaticMailSendTestResult result, List<LogItem> log = null)
         {
             var fakeSearchResults = new List<OrderItemModel>()
             {
@@ -43,6 +43,7 @@ namespace Chalmers.ILL.Tests.Mail
 
             IOrderItemManager orderItemManager = new StubOrderItemManager
             {
+                FullOrder = log == null ? null : new OrderItemModel { LogItemsList = log },
                 OnSetStatus = (nodeId, statusPrevalue, eventId, doReindex, doSignal) =>
                 {
                     result.NewStatus = statusPrevalue;
@@ -147,6 +148,79 @@ namespace Chalmers.ILL.Tests.Mail
             Assert.AreEqual(1, result.NumberOfSignals, "Number of signals was not as expected.");
             Assert.AreEqual("LoanPeriodReallyReallyOverMailTemplate", result.MailTemplate, "The fetched template was not as expected.");
             Assert.AreEqual(null, result.NewStatus, "The new status was not as expected.");
+        }
+
+        // A day without a run (outage, index rebuild) used to mean a reminder never sent.
+        [TestMethod]
+        public void SendOutMailsThatAreDue_ReminderOneMissedYesterday_IsSentToday()
+        {
+            var result = new AutomaticMailSendTestResult();
+
+            SetupAutomaticMailSendingEngine("11:Utlånad", DateTime.Now.AddDays(-2), new DateTime(1970, 1, 1), result, new List<LogItem>()).SendOutMailsThatAreDue();
+
+            Assert.AreEqual("LoanPeriodOverMailTemplate", result.MailTemplate);
+        }
+
+        [TestMethod]
+        public void SendOutMailsThatAreDue_ClaimedReminderTwoMissed_IsSentToday()
+        {
+            var result = new AutomaticMailSendTestResult();
+
+            SetupAutomaticMailSendingEngine("12:Krävd", DateTime.Now.AddDays(-6), new DateTime(1970, 1, 1), result, new List<LogItem>()).SendOutMailsThatAreDue();
+
+            Assert.AreEqual("LoanPeriodReallyOverMailTemplate", result.MailTemplate);
+        }
+
+        [TestMethod]
+        public void SendOutMailsThatAreDue_ReminderMissedLongerThanTheCatchUp_IsNotSent()
+        {
+            var result = new AutomaticMailSendTestResult();
+
+            SetupAutomaticMailSendingEngine("11:Utlånad", DateTime.Now.AddDays(-4), new DateTime(1970, 1, 1), result, new List<LogItem>()).SendOutMailsThatAreDue();
+
+            Assert.IsNull(result.MailTemplate);
+            Assert.AreEqual(0, result.NumberOfLogMessages);
+        }
+
+        // The job run twice the same day (or right after go-live, for a reminder the old system sent).
+        [TestMethod]
+        public void SendOutMailsThatAreDue_ReminderAlreadySentInThisLoanPeriod_IsNotSentAgain()
+        {
+            var result = new AutomaticMailSendTestResult();
+            var log = new List<LogItem>
+            {
+                new LogItem { Type = "MAIL_NOTE", Message = "Skickat automatiskt påminnelsemail nummer ett till john@doe.com", CreateDate = DateTime.Now.AddHours(-1) },
+            };
+
+            SetupAutomaticMailSendingEngine("11:Utlånad", DateTime.Now.AddDays(-1), new DateTime(1970, 1, 1), result, log).SendOutMailsThatAreDue();
+
+            Assert.IsNull(result.MailTemplate);
+            Assert.AreEqual(0, result.NumberOfLogMessages);
+        }
+
+        // A renewed loan: the reminder sent for the earlier due date doesn't count for the new one.
+        [TestMethod]
+        public void SendOutMailsThatAreDue_ReminderSentForAnEarlierDueDate_IsSentAgain()
+        {
+            var result = new AutomaticMailSendTestResult();
+            var log = new List<LogItem>
+            {
+                new LogItem { Type = "MAIL_NOTE", Message = "Skickat automatiskt påminnelsemail nummer ett till ANONYMIZED", CreateDate = DateTime.Now.AddDays(-30) },
+            };
+
+            SetupAutomaticMailSendingEngine("11:Utlånad", DateTime.Now.AddDays(-1), new DateTime(1970, 1, 1), result, log).SendOutMailsThatAreDue();
+
+            Assert.AreEqual("LoanPeriodOverMailTemplate", result.MailTemplate);
+        }
+
+        [TestMethod]
+        public void SendOutMailsThatAreDue_CourtesyNoticeDayMissed_IsNotCaughtUp()
+        {
+            var result = new AutomaticMailSendTestResult();
+
+            SetupAutomaticMailSendingEngine("11:Utlånad", DateTime.Now.AddDays(4), new DateTime(1970, 1, 1), result, new List<LogItem>()).SendOutMailsThatAreDue();
+
+            Assert.IsNull(result.MailTemplate);
         }
 
         [TestMethod]
@@ -430,7 +504,8 @@ namespace Chalmers.ILL.Tests.Mail
             public Action<int, string, string, bool, bool> OnSetStatus;
             public Action<int, string, string, string, bool, bool> OnAddLogItem;
 
-            public OrderItemModel GetOrderItem(int nodeId) => null;
+            public OrderItemModel FullOrder { get; set; }
+            public OrderItemModel GetOrderItem(int nodeId) => FullOrder;
             public OrderItemModel GetOrderItem(string orderId) => throw new NotImplementedException();
             public IEnumerable<OrderItemModel> GetLockedOrderItems(string memberId) => throw new NotImplementedException();
             public List<LogItem> GetLogItems(int nodeId) => throw new NotImplementedException();

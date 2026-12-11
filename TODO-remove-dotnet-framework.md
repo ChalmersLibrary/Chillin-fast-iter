@@ -2859,9 +2859,14 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   påminnelsemail. Icke-blockerande `SemaphoreSlim.Wait(0)` per jobb.
   Gjort 2026-12-11: en körning åt gången per jobb; en överlappande körning loggar och gör inget
   (`SystemSurfaceControllerTest`).
-- [ ] **Påminnelser på exakt datum tappas** — `AutomaticMailSendingEngine.cs:53-74` jämför
+- [x] **Påminnelser på exakt datum tappas** — `AutomaticMailSendingEngine.cs:53-74` jämför
   `now.Date == dueDate±N`; en dag som hoppas över (indexombyggnad, fel, överlapp) tappas för gott.
   Byt till "på eller efter datum och inte redan skickad" med en markering på ordern.
+  Gjort 2026-12-11: påminnelse 1–3 tas igen upp till 2 dagar efter sin dag (aldrig in i nästa
+  påminnelses period); courtesy notice skickas som förut bara på sin dag. Om ett mail redan skickats
+  för låneperioden avgörs av orderns MAIL_NOTE-loggrader skapade från och med dagen (migrerade, och
+  kvar efter anonymisering) — ingen ny markering behövs, ingenting skickas två gånger vid
+  driftsättningen, och en förlängd lånetid ger nya påminnelser. `AutomaticMailSendingEngineTest`.
 - [x] **En order som kastar stoppar hela `Update`** — `ConvertOrdersWithExpiredFollowUpDate…`
   (`SystemSurfaceController.cs:230-245`) saknar try/catch per order, till skillnad från
   `AnonymizeOldOrderItems`; mailhämtningen hoppas då över vid varje körning.
