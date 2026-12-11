@@ -2854,17 +2854,23 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   276, 378): ordern skapas/uppdateras först, och om arkiveringen sedan kastar ligger mailet kvar och
   bearbetas igen nästa körning. Spara Graph-meddelandets id och hoppa över redan inlästa. Kommentaren
   om att ERROR-mail lämnas kvar stämmer inte — `ForwardMailMessage` raderar som standard.
-- [ ] **Jobb kan köras samtidigt** — `SystemSurfaceController.Update`/`SendOutAutomaticMailsThatAreDue`
+- [x] **Jobb kan köras samtidigt** — `SystemSurfaceController.Update`/`SendOutAutomaticMailsThatAreDue`
   saknar skydd mot överlapp (långsam körning, cron-omförsök, manuell knapp): dubbla ordrar och dubbla
   påminnelsemail. Icke-blockerande `SemaphoreSlim.Wait(0)` per jobb.
+  Gjort 2026-12-11: en körning åt gången per jobb; en överlappande körning loggar och gör inget
+  (`SystemSurfaceControllerTest`).
 - [ ] **Påminnelser på exakt datum tappas** — `AutomaticMailSendingEngine.cs:53-74` jämför
   `now.Date == dueDate±N`; en dag som hoppas över (indexombyggnad, fel, överlapp) tappas för gott.
   Byt till "på eller efter datum och inte redan skickad" med en markering på ordern.
-- [ ] **En order som kastar stoppar hela `Update`** — `ConvertOrdersWithExpiredFollowUpDate…`
+- [x] **En order som kastar stoppar hela `Update`** — `ConvertOrdersWithExpiredFollowUpDate…`
   (`SystemSurfaceController.cs:230-245`) saknar try/catch per order, till skillnad från
   `AnonymizeOldOrderItems`; mailhämtningen hoppas då över vid varje körning.
-- [ ] **Misslyckad indexombyggnad stoppar jobben tills omstart** — `LuceneOrderItemSearcher.cs:294-300`
+  Gjort 2026-12-11: try/catch och egen `OrderChanges`-scope per order, både här och i
+  anonymiseringen (som förut svalde felen tyst och nu loggar dem).
+- [x] **Misslyckad indexombyggnad stoppar jobben tills omstart** — `LuceneOrderItemSearcher.cs:294-300`
   lämnar `_rebuilding = true`.
+  Gjort 2026-12-11: en misslyckad ombyggnad i bakgrunden försöker igen efter 1, 5 och sedan var
+  15:e minut tills den lyckas (`RebuildRetryDelays`); bannern säger att den försöker igen.
 - [x] **Vidarebefordran byggs som JSON med strängar** — `MicrosoftGraphMailWebApi.cs:129`; `"` i
   avsändarnamnet ger 400 och mailet fastnar. Använd `JsonConvert.SerializeObject`.
   Gjort 2026-12-11.

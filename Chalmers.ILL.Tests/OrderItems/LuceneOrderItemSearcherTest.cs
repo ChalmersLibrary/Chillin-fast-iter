@@ -579,6 +579,38 @@ namespace Chalmers.ILL.Tests.OrderItems
             Assert.IsTrue(Directory.EnumerateFiles(BackupPath(dataPath), "segments_*").Any(), "Kopian skrivs när ombyggnaden är klar.");
         }
 
+        // A failed background rebuild used to leave Status.Rebuilding true until the next restart,
+        // and the cron jobs wait for that - so reminders and anonymization stopped.
+        [TestMethod]
+        public void FailedBackgroundRebuild_TriesAgainByItself()
+        {
+            var dataPath = NewDataPath();
+            for (var i = 1; i <= 20; i++)
+                WriteOrderFile(dataPath, NewOrder(i));
+            var ordersDirectory = Path.Combine(dataPath, "orders");
+            var searcher = CreateSearcher(dataPath, rebuildInBackground: true);
+            searcher.RebuildRetryDelays = new[] { TimeSpan.FromMilliseconds(500) };
+
+            File.SetUnixFileMode(ordersDirectory, UnixFileMode.None); // the first attempt can't list the orders
+            try
+            {
+                searcher.EnsureOpen();
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (!searcher.Status.Failed && DateTime.UtcNow < deadline)
+                    System.Threading.Thread.Sleep(20);
+                Assert.IsTrue(searcher.Status.Failed, "the first attempt should have failed");
+            }
+            finally
+            {
+                File.SetUnixFileMode(ordersDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
+            searcher.WaitForRebuild();
+
+            Assert.IsFalse(searcher.Status.Rebuilding);
+            Assert.AreEqual(20, searcher.Search("*").Count());
+        }
+
         [TestMethod]
         public void FilesNewestFirst_OrdersByNodeIdDescendingAcrossBuckets()
         {

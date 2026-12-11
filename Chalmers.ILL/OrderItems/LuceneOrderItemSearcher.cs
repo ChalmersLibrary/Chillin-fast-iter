@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -110,6 +110,11 @@ namespace Chalmers.ILL.OrderItems
         private int _rebuildTotal;
         private readonly ConcurrentDictionary<string, bool> _changedDuringRebuild = new ConcurrentDictionary<string, bool>();
         private Task _rebuildTask = Task.CompletedTask;
+
+        // How long a failed background rebuild waits before trying again; the last delay repeats.
+        // Until it succeeds Status.Rebuilding stays true and the cron jobs wait (SystemSurfaceController),
+        // so it must not just give up until the next restart.
+        public TimeSpan[] RebuildRetryDelays { get; set; } = { TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15) };
 
         public LuceneOrderItemSearcher(IChillinConfiguration config) : this(config.DataPath, rebuildInBackground: true)
         {
@@ -257,6 +262,24 @@ namespace Chalmers.ILL.OrderItems
 
         private void RebuildFromFiles(IndexWriter writer, SearcherManager searchers)
         {
+            for (var attempt = 0; ; attempt++)
+            {
+                if (TryRebuildFromFiles(writer, searchers))
+                    return;
+
+                var delay = RebuildRetryDelays[Math.Min(attempt, RebuildRetryDelays.Length - 1)];
+                _log.Warn($"Försöker bygga sökindexet igen om {delay.TotalSeconds:F0} s.");
+                if (_closing.Token.WaitHandle.WaitOne(delay))
+                    return;
+                _rebuildFailed = false;
+                _rebuildIndexed = 0;
+            }
+        }
+
+        // True when done (or cancelled at shutdown); false when a background rebuild failed and
+        // should be tried again. A foreground rebuild (tests, the migration tool) throws instead.
+        private bool TryRebuildFromFiles(IndexWriter writer, SearcherManager searchers)
+        {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
@@ -286,17 +309,20 @@ namespace Chalmers.ILL.OrderItems
                 searchers.MaybeRefreshBlocking();
                 _log.Info($"Sökindexet byggt: {_rebuildIndexed} ordrar på {sw.Elapsed.TotalSeconds:F0} s.");
                 SyncToBackup();
+                return true;
             }
             catch (OperationCanceledException) when (_closing.IsCancellationRequested)
             {
                 _log.Info("Ombyggnaden av sökindexet avbröts när appen stängdes.");
+                return true;
             }
             catch (Exception e) when (_rebuildInBackground)
             {
-                // Searches keep the orders indexed so far; the next start rebuilds again, since
-                // no copy was written.
+                // Searches keep the orders indexed so far; RebuildFromFiles tries again. Orders
+                // already indexed are simply indexed again (UpdateDocument).
                 _rebuildFailed = true;
                 _log.Error("Ombyggnaden av sökindexet misslyckades.", e);
+                return false;
             }
         }
 
