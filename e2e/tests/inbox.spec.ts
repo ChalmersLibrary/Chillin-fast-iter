@@ -85,4 +85,34 @@ test.describe("inbox", () => {
     expect(await list.visibleRows.count(), "a stray mail should not become an order").toBe(before);
     await expect(list.noOrders).toHaveCount(0); // the list still works
   });
+
+  test("INBOX-004: a #new mail without the order form's data goes to manual handling and blocks nothing", async ({ ownApp, guard }) => {
+    guard.allow(/Successfully sent new order/);
+    const { app, page } = await ownApp();
+
+    // Looks like an order (the subject says #new) but lacks the hidden data the order form adds -
+    // e.g. forwarded by hand, or written by someone who copied the address.
+    const inbox = path.join(app.dataPath, "mail", "inbox");
+    fs.mkdirSync(inbox, { recursive: true });
+    const id = "e2e-ny-utan-data-" + Date.now();
+    fs.writeFileSync(path.join(inbox, id + ".html"), "<p>Jag vill beställa en bok, tack.</p>");
+    fs.writeFileSync(
+      path.join(inbox, id + ".meta.json"),
+      JSON.stringify({ From: "nagon@example.invalid", Sender: "Någon", Subject: "Beställning #new" })
+    );
+
+    // A real order arriving in the same poll is still made into an order.
+    const reference = await createOrderThroughMail(page, "e2e-inbox-004");
+    const list = new OrderListPage(page);
+    await list.goto();
+    await expect(list.row(reference).root).toBeVisible();
+
+    expect(fs.existsSync(path.join(inbox, id + ".html")), "the mail is still in the inbox and will fail every poll").toBeFalsy();
+    const outbox = path.join(app.dataPath, "mail", "sentitems");
+    const forwarded = fs
+      .readdirSync(outbox)
+      .map((dir) => JSON.parse(fs.readFileSync(path.join(outbox, dir, "message.json"), "utf8")))
+      .filter((m) => m.Subject === "Fwd: Beställning #new");
+    expect(forwarded.length, "the mail was not forwarded for manual handling").toBeGreaterThan(0);
+  });
 });

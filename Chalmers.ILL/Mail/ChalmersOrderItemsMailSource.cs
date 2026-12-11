@@ -102,7 +102,18 @@ namespace Chalmers.ILL.Mail
                             // Bind the type of messages we have (NEW or REPLY)
                             if ((item.Subject != null && item.Subject.Contains("#new")) || item.To.Contains("+new"))
                             {
-                                item.Type = MailQueueType.NEW;
+                                if (item.OriginalOrder == null)
+                                {
+                                    // Addressed as a new order but without the order form's hidden
+                                    // data (forwarded by hand, copied address): there is nothing to
+                                    // make an order from. Manual handling, like any unparseable mail.
+                                    item.Type = MailQueueType.ERROR;
+                                    item.ParseErrorMessage = "Mailet är adresserat som en ny beställning (#new) men saknar beställningsformulärets data och har skickats vidare för manuell hantering.";
+                                }
+                                else
+                                {
+                                    item.Type = MailQueueType.NEW;
+                                }
                             }
                             else if ((item.Subject != null && item.Subject.Contains("#cthb-")))
                             {

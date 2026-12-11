@@ -43,10 +43,17 @@ namespace Chalmers.ILL.Patron
 
         public SierraModel GetPatronInfoFromLibraryCardNumberOrPersonnummer(string barcode, string pnr)
         {
-
-            string testPnr = pnr.Length == 12 ? pnr.Remove(0, 2) : pnr;
-
             SierraModel res = new SierraModel();
+
+            // Nothing to look up (e.g. a "#new" mail without the order form's data): not found.
+            if (string.IsNullOrWhiteSpace(barcode) && string.IsNullOrWhiteSpace(pnr))
+            {
+                return res;
+            }
+
+            pnr = pnr ?? "";
+            barcode = barcode ?? "";
+            string testPnr = pnr.Length == 12 ? pnr.Remove(0, 2) : pnr;
 
             var requestUserDataPath = "/users?limit=1&query=" + Uri.EscapeDataString("username=" + testPnr + " or barcode=" + barcode);
 

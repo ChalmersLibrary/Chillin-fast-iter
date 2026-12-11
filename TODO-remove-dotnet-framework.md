@@ -2812,10 +2812,15 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   (`ResetAllAnonymizationFlags`) sparar nu de tidigare ändringarna i stället för att kasta dem.
   Tester i `FileOrderItemManagerTest` (övergiven kedja, 8 trådar mot samma order, 8 mot olika,
   isolering mellan flöden); hela e2e-sviten (88) grön.
-- [ ] **Ett "#new"-mail utan orderblock stoppar all mailinläsning** —
+- [x] **Ett "#new"-mail utan orderblock stoppar all mailinläsning** —
   `FolioPatronDataProvider.cs:47` gör `pnr.Length` utan null-kontroll; undantaget blir
   `SourcePollingException` och hela hämtningen avbryts vid varje körning så länge mailet ligger kvar.
   Fejken i isolerat läge null-kontrollerar, så det syns inte på testservern. Hantera per mail.
+  Gjort 2026-12-11: ett #new-mail utan orderdata klassas som ERROR (vidarebefordras för manuell
+  hantering och tas bort ur inkorgen) i stället för NEW, och `FolioPatronDataProvider` svarar "hittades
+  inte" utan FOLIO-anrop när varken kortnummer eller personnummer finns. e2e INBOX-004 (faller utan
+  rättningen: mailet låg kvar och fallerade vid varje hämtning), enhetstest
+  `FolioPatronDataProviderTest`.
 - [ ] **Tidszon på Linux** — App Service för Linux kör UTC och `WEBSITE_TIME_ZONE` gäller inte där;
   devcontainern kör `America/Los_Angeles`. Appen har 72 `DateTime.Now` (uppföljningsdatum,
   påminnelsemailens "idag", anonymiseringsgränsen, `deliveryDate` i publika API:t). Logga

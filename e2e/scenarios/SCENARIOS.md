@@ -94,6 +94,7 @@ allt som gäller så länge appen körs på en enda instans, men inte mer än s�
 | DELIV-004 | ”Retur” sätter status Återsänd | `tests/delivery.spec.ts` |
 | INBOX-002 | Ordern bär låntagarens uppgifter och säger att den kom från mail | `tests/inbox.spec.ts` |
 | INBOX-003 | Ett mail som inte är en beställning blir ingen halvskapad order | `tests/inbox.spec.ts` |
+| INBOX-004 | Ett #new-mail utan beställningsformulärets data går till manuell hantering och stoppar inget annat | `tests/inbox.spec.ts` |
 | IMPORT-001 | Uppladdat dokument bifogas ordern och räknas | `tests/import.spec.ts` |
 | IMPORT-003 | Uppladdning kräver orderns lås | `tests/import.spec.ts` |
 | IMPORT-004 | En bilaga öppnas i webbläsaren bara om typen är säker att visa där (PDF), annars laddas den ned | `tests/import.spec.ts` |
