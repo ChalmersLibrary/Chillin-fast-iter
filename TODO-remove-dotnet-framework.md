@@ -2850,10 +2850,16 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   Gjort 2026-12-11: varje meddelande tolkas för sig (`GraphMessageMapper`); saknade
   `toRecipients`/`from`/`subject` blir tomma strängar, och ett meddelande som ändå inte går att läsa
   blir ett ERROR-mail som vidarebefordras och tas bort. Inkorgen läses äldst först, 50 åt gången.
-- [ ] **Misslyckad arkivering ger dubbletter** — `ChalmersOrderItemsMailSource.cs:205-213` (och
+- [x] **Misslyckad arkivering ger dubbletter** — `ChalmersOrderItemsMailSource.cs:205-213` (och
   276, 378): ordern skapas/uppdateras först, och om arkiveringen sedan kastar ligger mailet kvar och
   bearbetas igen nästa körning. Spara Graph-meddelandets id och hoppa över redan inlästa. Kommentaren
   om att ERROR-mail lämnas kvar stämmer inte — `ForwardMailMessage` raderar som standard.
+  Gjort 2026-12-11: `ProcessedMailRegistry` (`DataPath/mail-processed.txt`, 60 dagar) noterar
+  mailets id så fort ordern skapats/uppdaterats, före arkiveringen; ett redan noterat mail arkiveras
+  bara på nytt vid nästa hämtning. Skyddar även om arkivering är avstängd
+  (`ChalmersIllArchiveProcessedMails=false`), då mailen annars lästes in vid varje hämtning.
+  `ChalmersOrderItemsMailSourceTest` (faller utan rättningen). Kommentaren om ERROR-mail hittades
+  inte i koden — inget att rätta där.
 - [x] **Jobb kan köras samtidigt** — `SystemSurfaceController.Update`/`SendOutAutomaticMailsThatAreDue`
   saknar skydd mot överlapp (långsam körning, cron-omförsök, manuell knapp): dubbla ordrar och dubbla
   påminnelsemail. Icke-blockerande `SemaphoreSlim.Wait(0)` per jobb.

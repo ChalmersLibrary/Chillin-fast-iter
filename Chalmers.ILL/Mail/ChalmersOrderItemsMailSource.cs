@@ -36,6 +36,7 @@ namespace Chalmers.ILL.Mail
         IPersonDataProvider _personDataProvider;
         IOrderItemSearcher _orderItemSearcher;
         IChillinConfiguration _config;
+        ProcessedMailRegistry _processedMails;
 
         private SourcePollingResult _result;
         public SourcePollingResult Result
@@ -58,6 +59,7 @@ namespace Chalmers.ILL.Mail
             _personDataProvider = personDataProvider;
             _orderItemSearcher = orderItemSearcher;
             _config = config;
+            _processedMails = new ProcessedMailRegistry(config.DataPath);
         }
 
         public SourcePollingResult Poll()
@@ -219,6 +221,31 @@ namespace Chalmers.ILL.Mail
                     // saved along with the next mail's changes to the same order.
                     using var changeScope = OrderChanges.NewScope();
 
+                    if ((item.Type == MailQueueType.NEW || item.Type == MailQueueType.REPLY || item.Type == MailQueueType.DELIVERY)
+                        && _processedMails.Contains(item.Id))
+                    {
+                        // Its order was already made/updated at an earlier poll, but archiving failed.
+                        try
+                        {
+                            if (_config.ChalmersIllArchiveProcessedMails)
+                            {
+                                list[index].ArchiveFolderId = _exchangeMailWebApi.ArchiveMailMessage(item);
+                            }
+                            list[index].StatusResult = "Already processed at an earlier poll; archived now.";
+                        }
+                        catch (Exception e)
+                        {
+                            list[index].StatusResult = "Already processed, but archiving failed again: " + e.Message;
+                            _log.Error("Archiving an already processed mail failed again.", e);
+                            _result.Errors++;
+                            _result.Messages.Add(list[index].StatusResult);
+                        }
+                        item.Attachments = null;
+                        index++;
+                        continue;
+                    }
+
+
                     // New order received from someone
                     if (item.Type == MailQueueType.NEW)
                     {
@@ -229,6 +256,10 @@ namespace Chalmers.ILL.Mail
 
                             var eventId = _orderItemManager.GenerateEventId(CREATE_ORDER_FROM_MAIL_DATA_EVENT_TYPE);
                             _orderItemManager.AddSierraDataToLog(orderItemNodeId, item.SierraPatronInfo, eventId);
+
+                            // From here on the order is made/updated: if archiving fails, the next poll
+                            // only archives (see ProcessedMailRegistry).
+                            _processedMails.Add(item.Id);
 
                             // Archive the mail message to correct folder
                             if (_config.ChalmersIllArchiveProcessedMails)
@@ -290,6 +321,10 @@ namespace Chalmers.ILL.Mail
                             {
                                 throw new Exception("Exception during WriteLogItemInternal: " + el.Message);
                             }
+
+                            // From here on the order is made/updated: if archiving fails, the next poll
+                            // only archives (see ProcessedMailRegistry).
+                            _processedMails.Add(item.Id);
 
                             // Archive the mail message to correct folder
                             try
@@ -392,6 +427,10 @@ namespace Chalmers.ILL.Mail
                             {
                                 throw new Exception("Exception during WriteLogItemInternal: " + el.Message);
                             }
+
+                            // From here on the order is made/updated: if archiving fails, the next poll
+                            // only archives (see ProcessedMailRegistry).
+                            _processedMails.Add(item.Id);
 
                             // Archive the mail message to correct folder
                             try
