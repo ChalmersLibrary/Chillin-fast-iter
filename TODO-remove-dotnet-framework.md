@@ -2905,9 +2905,14 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   i stället för att kastas (`FileOrderItemManager.UpdateIndex`) — anroparen ser ändringen som gjord.
   Ordern ligger kvar i indexets pending-lista även genom senare synkar (`_failedWrites`), så nästa
   uppstart hämtar ikapp den. Tester i `FileOrderItemManagerTest` och `LuceneOrderItemSearcherTest`.
-- [ ] **Synken av indexkopian jämför bara namn och längd** — `LuceneOrderItemSearcher.cs:415-420`;
+- [x] **Synken av indexkopian jämför bara namn och längd** — `LuceneOrderItemSearcher.cs:415-420`;
   efter en ombyggnad kan kopian blanda filer från två index. Töm kopian när `Restore` returnerat false.
-- [ ] **Underhållets `Rebuild` håller skrivlåset under hela läsningen** — `LuceneOrderItemSearcher.cs:318-335`.
+  Gjort 2026-12-11: `ClearBackup` när kopian inte används. Dessutom: en trasig kopia (läses/öppnas i
+  `Restore`) loggas och byggs om från orderfilerna i stället för att stoppa uppstarten.
+- [x] **Underhållets `Rebuild` håller skrivlåset under hela läsningen** — `LuceneOrderItemSearcher.cs:318-335`.
+  Gjort 2026-12-11: ordrarna uppdateras en i taget under låset och de som inte finns i källan tas
+  bort på slutet; indexet är komplett för sökning hela tiden, och en order sparad under tiden behåller
+  sin ändring (`_replacing`/`_changedDuringRebuild`).
 - [ ] **Mediarensning kan lämna döda bilagelänkar** — `MaintenanceSurfaceController.cs:81-86`.
 - [x] **Delad `System.Random` från flera trådar** — `FileOrderItemManager.cs:44`; använd `Random.Shared`.
   Gjort 2026-12-11 i samma commit som väntelistan.

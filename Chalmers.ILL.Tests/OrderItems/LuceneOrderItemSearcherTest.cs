@@ -1,3 +1,5 @@
+using System.Threading.Tasks;
+using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -570,6 +572,87 @@ namespace Chalmers.ILL.Tests.OrderItems
             CollectionAssert.Contains(File.ReadAllLines(PendingPath(dataPath)), "7");
             var restarted = CreateSearcher(CopyAsIfCrashedNow(dataPath));
             CollectionAssert.AreEquivalent(new[] { 7, 8 }, restarted.Search("*").Select(o => o.NodeId).ToList());
+        }
+
+        // A copy that can't be restored (another schema version, or a half-written one without its
+        // segments file) is rebuilt from the order files - and the new index starts over at the same
+        // file names. The sync must not keep a leftover just because its name and length match.
+        [TestMethod]
+        public void RebuildAfterAnUnusableCopy_LeftoversWithTheSameNamesAreReplaced()
+        {
+            var reference = NewDataPath();
+            var dataPath = NewDataPath();
+            foreach (var path in new[] { reference, dataPath })
+                for (var i = 1; i <= 5; i++)
+                    WriteOrderFile(path, NewOrder(i, status: "Ny"));
+
+            var first = CreateSearcher(reference);
+            first.EnsureOpen();
+            first.SyncToBackup();
+            Directory.CreateDirectory(BackupPath(dataPath));
+            foreach (var file in new DirectoryInfo(BackupPath(reference)).GetFiles().Where(f => !f.Name.StartsWith("segments") && f.Name != "write.lock"))
+                File.WriteAllBytes(Path.Combine(BackupPath(dataPath), file.Name), new byte[file.Length]);
+
+            var searcher = CreateSearcher(dataPath);
+            searcher.EnsureOpen();
+            searcher.SyncToBackup();
+            searcher.Dispose();
+
+            var restarted = CreateSearcher(dataPath);
+            CollectionAssert.AreEquivalent(new[] { 1, 2, 3, 4, 5 }, restarted.Search("*").Select(o => o.NodeId).ToList());
+        }
+
+        [TestMethod]
+        public void Open_ADamagedCopy_IsRebuiltFromTheOrderFilesInsteadOfStoppingTheStart()
+        {
+            var dataPath = NewDataPath();
+            for (var i = 1; i <= 3; i++)
+                WriteOrderFile(dataPath, NewOrder(i, status: "Ny"));
+            var first = CreateSearcher(dataPath);
+            first.EnsureOpen();
+            first.SyncToBackup();
+            first.Dispose();
+            foreach (var file in Directory.GetFiles(BackupPath(dataPath), "*.si"))
+                File.WriteAllBytes(file, new byte[new FileInfo(file).Length]);
+
+            var restarted = CreateSearcher(dataPath);
+
+            CollectionAssert.AreEquivalent(new[] { 1, 2, 3 }, restarted.Search("*").Select(o => o.NodeId).ToList());
+        }
+
+        // The maintenance rebuild reads every order file - minutes on the App Service disk. Saving an
+        // order meanwhile must not wait for it, and searches must still see every order.
+        [TestMethod]
+        public void Rebuild_WhileReading_WritesAreNotBlocked_AndSearchesStayComplete()
+        {
+            var searcher = CreateSearcher();
+            foreach (var i in new[] { 1, 2, 3 })
+                searcher.Added(NewOrder(i, status: "Ny"));
+            var reading = new ManualResetEventSlim();
+            var proceed = new ManualResetEventSlim();
+
+            IEnumerable<OrderItemModel> SlowSource()
+            {
+                yield return NewOrder(1, status: "Ny");
+                reading.Set();
+                proceed.Wait(TimeSpan.FromSeconds(30));
+                yield return NewOrder(2, status: "Ny");
+                yield return NewOrder(9, status: "Gammal kopia");
+            }
+
+            var rebuild = Task.Run(() => searcher.Rebuild(SlowSource()));
+            Assert.IsTrue(reading.Wait(TimeSpan.FromSeconds(10)));
+
+            var save = Task.Run(() => searcher.Added(NewOrder(9, status: "Ny")));
+            Assert.IsTrue(save.Wait(TimeSpan.FromSeconds(5)), "saving an order waited for the rebuild");
+            CollectionAssert.AreEquivalent(new[] { 1, 2, 3, 9 }, searcher.Search("*").Select(o => o.NodeId).ToList());
+
+            proceed.Set();
+            Assert.AreEqual(3, rebuild.Result);
+
+            // 3 is not in the source any more; 9 keeps the change made during the rebuild.
+            CollectionAssert.AreEquivalent(new[] { 1, 2, 9 }, searcher.Search("*").Select(o => o.NodeId).ToList());
+            Assert.AreEqual("Ny", searcher.Search("*").Single(o => o.NodeId == 9).Status);
         }
 
         [TestMethod]

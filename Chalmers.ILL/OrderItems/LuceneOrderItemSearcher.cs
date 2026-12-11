@@ -108,6 +108,9 @@ namespace Chalmers.ILL.OrderItems
         // Background rebuild: orders changed while it runs, which it must not overwrite with the
         // older version it may have read from the file before the change.
         private volatile bool _rebuilding;
+        // A maintenance Rebuild is running: the index stays complete and committed meanwhile, but
+        // changes are noted in _changedDuringRebuild so the rebuild doesn't overwrite them.
+        private volatile bool _replacing;
         private volatile bool _rebuildFailed;
         private int _rebuildIndexed;
         private int _rebuildTotal;
@@ -171,7 +174,21 @@ namespace Chalmers.ILL.OrderItems
                 System.IO.Directory.Delete(_localPath, recursive: true);
             System.IO.Directory.CreateDirectory(_localPath);
 
-            var restored = Restore();
+            bool restored;
+            try
+            {
+                restored = Restore();
+            }
+            catch (Exception e)
+            {
+                // A damaged copy costs a rebuild, not the start.
+                _log.Error("Kopian av sökindexet i " + _backupPath + " gick inte att läsa - bygger om från orderfilerna.", e);
+                System.IO.Directory.Delete(_localPath, recursive: true);
+                System.IO.Directory.CreateDirectory(_localPath);
+                restored = false;
+            }
+            if (!restored)
+                ClearBackup();
 
             _snapshots = new SnapshotDeletionPolicy(new KeepOnlyLastCommitDeletionPolicy());
             var config = new IndexWriterConfig(Version, new OrderItemAnalyzer())
@@ -201,6 +218,18 @@ namespace Chalmers.ILL.OrderItems
             return (writer, searchers);
         }
 
+        // An unused copy goes before the rebuild starts: the new index begins again at the same file
+        // names (_0.cfs, ...), and SyncToBackup skips a file whose name and length already match.
+        // Within one index the names never repeat, so that check is only wrong for leftovers.
+        private void ClearBackup()
+        {
+            foreach (var file in new DirectoryInfo(_backupPath).GetFiles())
+            {
+                if (file.Name != IndexWriter.WRITE_LOCK_NAME)
+                    file.Delete();
+            }
+        }
+
         // Copies the last commit in DataPath/search-index to local disk, if it's there and built
         // by this SchemaVersion.
         private bool Restore()
@@ -224,6 +253,9 @@ namespace Chalmers.ILL.OrderItems
             var sw = System.Diagnostics.Stopwatch.StartNew();
             foreach (var file in commit.GetFiles(backup, true))
                 File.Copy(Path.Combine(_backupPath, file), Path.Combine(_localPath, file));
+            // Opening it reads every segment's header: a damaged copy fails here, not at the first search.
+            using (var local = FSDirectory.Open(_localPath))
+            using (DirectoryReader.Open(local)) { }
             _log.Info($"Sökindexet återställt från {_backupPath} på {sw.Elapsed.TotalSeconds:F1} s.");
             return true;
         }
@@ -335,35 +367,76 @@ namespace Chalmers.ILL.OrderItems
 
         public void Deleted(OrderItemModel item) => Write(item.NodeId, (w, term) => w.DeleteDocuments(term));
 
-        // Replaces the whole index with these orders, and syncs the copy. Searches keep seeing the
-        // old index until the new one is committed.
+        // Replaces the whole index with these orders, and syncs the copy. The orders are updated
+        // one at a time under the write lock, and those no longer in the source removed at the end:
+        // searches see every order throughout, and saving an order never waits for the reading
+        // (minutes on the App Service disk). An order saved meanwhile keeps that change.
         public int Rebuild(IEnumerable<OrderItemModel> items)
         {
             EnsureOpen();
-            if (_rebuilding)
-                throw new InvalidOperationException("Sökindexet byggs redan om.");
-
-            var count = 0;
             lock (_writeLock)
             {
-                try
+                if (_rebuilding || _replacing)
+                    throw new InvalidOperationException("Sökindexet byggs redan om.");
+                _replacing = true;
+                _changedDuringRebuild.Clear();
+            }
+
+            var seen = new HashSet<string>();
+            try
+            {
+                foreach (var item in items)
                 {
-                    Writer.DeleteAll();
-                    foreach (var item in items)
+                    var id = item.NodeId.ToString(CultureInfo.InvariantCulture);
+                    var doc = ToDocument(item);
+                    lock (_writeLock)
                     {
-                        Writer.AddDocument(ToDocument(item));
-                        count++;
+                        if (!_changedDuringRebuild.ContainsKey(id))
+                            Writer.UpdateDocument(new Term(IdField, id), doc);
                     }
-                    Commit(Writer);
+                    seen.Add(id);
                 }
-                catch (Exception e)
+
+                lock (_writeLock)
                 {
-                    throw new OrderItemSearchIndexingException("Failed to rebuild the search index.", e);
+                    foreach (var id in IndexedIds(Writer).Where(id => !seen.Contains(id) && !_changedDuringRebuild.ContainsKey(id)))
+                        Writer.DeleteDocuments(new Term(IdField, id));
+                    Commit(Writer);
+                    Searchers.MaybeRefreshBlocking();
                 }
-                Searchers.MaybeRefreshBlocking();
+            }
+            catch (Exception e)
+            {
+                throw new OrderItemSearchIndexingException("Failed to rebuild the search index.", e);
+            }
+            finally
+            {
+                lock (_writeLock)
+                {
+                    _replacing = false;
+                    _changedDuringRebuild.Clear();
+                }
             }
             SyncToBackup();
-            return count;
+            return seen.Count;
+        }
+
+        // Every NodeId in the index, including uncommitted changes. Called under _writeLock.
+        private static List<string> IndexedIds(IndexWriter writer)
+        {
+            var ids = new List<string>();
+            var fields = new HashSet<string> { IdField };
+            using var reader = DirectoryReader.Open(writer, applyAllDeletes: true);
+            foreach (var leaf in reader.Leaves)
+            {
+                var live = leaf.AtomicReader.LiveDocs;
+                for (var doc = 0; doc < leaf.AtomicReader.MaxDoc; doc++)
+                {
+                    if (live == null || live.Get(doc))
+                        ids.Add(leaf.AtomicReader.Document(doc, fields).Get(IdField));
+                }
+            }
+            return ids;
         }
 
         private void Write(int nodeId, Action<IndexWriter, Term> change)
@@ -378,9 +451,15 @@ namespace Chalmers.ILL.OrderItems
                     File.AppendAllText(_pendingPath, id + "\n");
                     change(Writer, new Term(IdField, id));
                     if (_rebuilding)
+                    {
                         _changedDuringRebuild[id] = true; // the rebuild's final commit includes it
+                    }
                     else
+                    {
+                        if (_replacing)
+                            _changedDuringRebuild[id] = true;
                         Commit(Writer);
+                    }
                 }
                 catch (Exception e)
                 {
