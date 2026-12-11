@@ -2844,9 +2844,12 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
 
 ### Mail och schemalagda jobb
 
-- [ ] **Ett trasigt mail döljer alla efterföljande** — `MicrosoftGraphMailWebApi.cs:175-189` har
+- [x] **Ett trasigt mail döljer alla efterföljande** — `MicrosoftGraphMailWebApi.cs:175-189` har
   try/catch runt hela loopen; tomt `toRecipients` (bara BCC) eller saknat `from` kastar. Felhantera per
   mail (gör det till ERROR). Bara första sidan (10 mail) läses.
+  Gjort 2026-12-11: varje meddelande tolkas för sig (`GraphMessageMapper`); saknade
+  `toRecipients`/`from`/`subject` blir tomma strängar, och ett meddelande som ändå inte går att läsa
+  blir ett ERROR-mail som vidarebefordras och tas bort. Inkorgen läses äldst först, 50 åt gången.
 - [ ] **Misslyckad arkivering ger dubbletter** — `ChalmersOrderItemsMailSource.cs:205-213` (och
   276, 378): ordern skapas/uppdateras först, och om arkiveringen sedan kastar ligger mailet kvar och
   bearbetas igen nästa körning. Spara Graph-meddelandets id och hoppa över redan inlästa. Kommentaren
@@ -2862,8 +2865,9 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   `AnonymizeOldOrderItems`; mailhämtningen hoppas då över vid varje körning.
 - [ ] **Misslyckad indexombyggnad stoppar jobben tills omstart** — `LuceneOrderItemSearcher.cs:294-300`
   lämnar `_rebuilding = true`.
-- [ ] **Vidarebefordran byggs som JSON med strängar** — `MicrosoftGraphMailWebApi.cs:129`; `"` i
+- [x] **Vidarebefordran byggs som JSON med strängar** — `MicrosoftGraphMailWebApi.cs:129`; `"` i
   avsändarnamnet ger 400 och mailet fastnar. Använd `JsonConvert.SerializeObject`.
+  Gjort 2026-12-11.
 - [ ] **HTTP-klienter och token** — singleton-`HttpClient` utan `PooledConnectionLifetime`
   (`Bootstrapper.cs:45`), MSAL-appen byggs om vid varje anrop (tokencachen används aldrig),
   `FolioConnection.SetToken` utan lås, oescapade frågor i `PdbPersonDataProvider.cs:51,65` och i

@@ -126,7 +126,11 @@ namespace Chalmers.ILL.Mail
             string messageBodyPrefix = extraText == "" ? "Detta meddelande har vidarebefodrats av Chalmers.ILL för " + mqm.From + " <" + mqm.Sender + ">" : extraText;
 
             // Send the forwarded message
-            var msg = "{ \"comment\": \"" + messageBodyPrefix + "\", \"toRecipients\": [{ \"emailAddress\": { \"address\": \"" + recipientAddress + "\" } } ] }";
+            var msg = JsonConvert.SerializeObject(new
+            {
+                comment = messageBodyPrefix,
+                toRecipients = new[] { new { emailAddress = new { address = recipientAddress } } },
+            });
             PostToMicrosoftGraph(_config.MicrosoftGraphApiEndpoint + "/users/" + _config.MicrosoftGraphApiUserId + "/mailFolders/inbox/messages/" + mqm.Id + "/forward", msg);
 
             if (delete)
@@ -139,59 +143,70 @@ namespace Chalmers.ILL.Mail
         {
             var res = new List<MailQueueModel>();
 
+            // Oldest first, and more than Graph's default page of 10: mails that stay in the inbox
+            // (e.g. an archive step that failed) must not crowd out new ones.
+            JObject inbox;
             try
             {
-                var mailInboxData = GetFromMicrosoftGraph(_config.MicrosoftGraphApiEndpoint + "/users/" + _config.MicrosoftGraphApiUserId + "/mailFolders/inbox/messages");
-                    
-                foreach (var mailData in mailInboxData.value)
-                {
-                    var m = new MailQueueModel();
-
-                    // Parses the hidden "chalmers.ill.orderitem" div (if present) into
-                    // PatronName/PatronEmail/PatronCardNo/OriginalOrder/IsPurchaseRequest/
-                    // DeliveryLibrary, and always sets MessageBody from the plain-text rendering.
-                    // Shared with Isolated.FileMailWebApi (fas 6, isolerat läge steg A) so the fake
-                    // exercises the same parsing rules instead of only the transport.
-                    IncomingMailParser.ParseIncomingMailBody(m, mailData.body.content.ToString());
-
-                    // Load all attachments
-                    var attachmentList = new List<MailAttachment>();
-                    if ((bool)(mailData.hasAttachments as JValue))
-                    {
-                        var attachments = GetFromMicrosoftGraph(_config.MicrosoftGraphApiEndpoint + "/users/" + _config.MicrosoftGraphApiUserId + "/mailFolders/inbox/messages/" + 
-                            mailData.id + "/attachments");
-                        foreach (var attachmentData in attachments.value)
-                        {
-                            if (attachmentData != null && attachmentData["@odata.type"] != null && attachmentData["@odata.type"].ToString() == "#microsoft.graph.fileAttachment")
-                            {
-                                var memStream = new System.IO.MemoryStream(Convert.FromBase64String(attachmentData.contentBytes.ToString()));
-                                attachmentList.Add(new MailAttachment(attachmentData.name.ToString(), memStream, attachmentData.contentType.ToString()));
-                            }
-                        }
-                    }
-
-                    // Bind different fields to MailQueueModel
-                    m.Id = mailData.id.ToString();
-                    m.To = mailData.toRecipients[0].emailAddress.address.ToString();
-                    m.From = mailData.from.emailAddress.address.ToString();
-                    m.Sender = mailData.from.emailAddress.name.ToString();
-                    m.Debug = mailData.body.content.ToString();
-                    m.Subject = mailData.subject.ToString();
-                    m.DateTimeReceived = mailData.receivedDateTime.ToString().Replace("T", " ").Remove(16).Trim();
-                    m.Attachments = attachmentList;
-
-                    PatchToMicrosoftGraph(_config.MicrosoftGraphApiEndpoint + "/users/" + _config.MicrosoftGraphApiUserId + "/mailFolders/inbox/messages/" + m.Id, "{ \"isRead\":true }");
-
-                    // Add this message to list
-                    res.Add(m);
-                }
+                inbox = (JObject)GetFromMicrosoftGraph(_config.MicrosoftGraphApiEndpoint + "/users/" + _config.MicrosoftGraphApiUserId +
+                    "/mailFolders/inbox/messages?$top=50&$orderby=receivedDateTime%20asc");
             }
             catch (Exception e)
             {
                 _log.Error("Failed fetching mail from Microsoft Graph.", e);
+                return res;
+            }
+
+            // One message at a time: a message that can't be read becomes an ERROR mail (forwarded
+            // for manual handling) instead of ending the loop and hiding every message after it.
+            foreach (var message in (inbox["value"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                MailQueueModel m;
+                try
+                {
+                    m = GraphMessageMapper.ToMailQueueModel(message, ReadAttachments(message));
+                }
+                catch (Exception e)
+                {
+                    _log.Error("Failed reading mail " + (string)message["id"] + " from Microsoft Graph.", e);
+                    m = GraphMessageMapper.Unreadable(message, e.Message);
+                }
+
+                if (string.IsNullOrEmpty(m.Id))
+                    continue; // nothing we could forward or remove
+
+                try
+                {
+                    PatchToMicrosoftGraph(_config.MicrosoftGraphApiEndpoint + "/users/" + _config.MicrosoftGraphApiUserId + "/mailFolders/inbox/messages/" + m.Id, "{ \"isRead\":true }");
+                }
+                catch (Exception e)
+                {
+                    _log.Warn("Failed marking mail " + m.Id + " as read.", e);
+                }
+
+                res.Add(m);
             }
 
             return res;
+        }
+
+        private List<MailAttachment> ReadAttachments(JObject message)
+        {
+            var attachmentList = new List<MailAttachment>();
+            if ((bool?)message["hasAttachments"] != true)
+                return attachmentList;
+
+            var attachments = (JObject)GetFromMicrosoftGraph(_config.MicrosoftGraphApiEndpoint + "/users/" + _config.MicrosoftGraphApiUserId + "/mailFolders/inbox/messages/" +
+                (string)message["id"] + "/attachments");
+            foreach (var attachment in (attachments["value"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                if ((string)attachment["@odata.type"] == "#microsoft.graph.fileAttachment")
+                {
+                    var memStream = new System.IO.MemoryStream(Convert.FromBase64String((string)attachment["contentBytes"]));
+                    attachmentList.Add(new MailAttachment((string)attachment["name"], memStream, (string)attachment["contentType"]));
+                }
+            }
+            return attachmentList;
         }
 
         public void DeleteOldMessagesFromFolder(string folder, DateTime oldLimit)

@@ -97,6 +97,14 @@ namespace Chalmers.ILL.Mail
                     {
                         try
                         {
+                            if (item.ParseErrorMessage != null)
+                            {
+                                // The mailbox couldn't read it (see GraphMessageMapper.Unreadable).
+                                item.Type = MailQueueType.ERROR;
+                                _result.Messages.Add(item.ParseErrorMessage);
+                                continue;
+                            }
+
                             var orderIdPattern = new Regex("#+(cthb-.{8}-[0-9]+)");
                             deliveryOrderId = getBoundOrder(item);
                             // Bind the type of messages we have (NEW or REPLY)
