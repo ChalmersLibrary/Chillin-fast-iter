@@ -2755,6 +2755,172 @@ tjänst ur driften och testservern.
 
 ---
 
+## Fas 10c: Fynd från helgranskningen 2026-12-10
+
+En genomgång av hela kodbasen (lagring, HTTP-ytan, mail/jobb, Claudeborgen, frontend/bygge/docs)
+när migreringen börjat landa. Allt är latent precis som fas 0a — inget av det ligger i drift utom där
+det står "även på `master`", och sådant rättas ändå här och följer med den samlade driftsättningen
+(beslut 2026-12-10: ingen akutdriftsättning). Punkterna tas i ordning, en avgränsad punkt per commit,
+med characterization-test först. **Repot är publikt**: säkerhetspunkterna är medvetet kortfattade —
+skriv inte ut hur de utnyttjas, varken här, i commit-meddelanden eller i issues.
+
+Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ som vanligt handpåläggning.
+
+### Hög prioritet
+
+- [ ] **Härda utlämningen av bilagor** — `MediaItemSurfaceController.GetMediaItem`. Skicka
+  `X-Content-Type-Options: nosniff`, visa bara en lista säkra typer inline (pdf, bilder, text/plain)
+  och lämna ut allt annat som nedladdning. Kontrollera i fas 11 att PDF fortfarande öppnas i
+  webbläsaren.
+- [ ] **`UpdateDate` uppdateras aldrig vid sparning** — `FileOrderItemManager.Flush` (rad ~1147).
+  Sätts bara vid skapande (rad 719, 1131); `OrderItemsDbContext.SaveChanges` satte den förr vid varje
+  ändring. Följd: `AnonymizeOldOrderItems` (`updateDate:[* TO now-1y]`) anonymiserar en order ett år
+  efter *skapandet*, även om den levererades i går — oåterkalleligt. Sätt `UpdateDate = DateTime.Now`
+  för befintliga ordrar i `Flush`.
+- [ ] **Läsning före lås ger tappade uppdateringar** — `FileOrderItemManager.cs:1050-1054` läser
+  ordern från disk innan `AcquireLock`. Mailhämtningen kan då skriva över en handläggares samtidiga
+  ändringar. Ta låset först, läs sedan.
+- [ ] **Trådnycklad väntelista i singletonen** — `_threadIdToPendingOrder` är en vanlig `Dictionary`
+  som alla requests skriver i samtidigt, och om kod *utanför* managern kastar mitt i en
+  `doReindex=false`-kedja (t.ex. `Convert.ToDateTime` i `OrderItemMailSurfaceController.SendMail`,
+  `CreateMediaItem` i mailhämtningen) släpps orderns lås aldrig — senare ändringar av ordern hänger för
+  alltid (`Wait()` utan timeout), och tråden bär med sig en gammal väntande ändring.
+  `PersistNewOrder`/`MakeDuplicate` skriver dessutom över en befintlig post utan kontroll. Ersätt med
+  en explicit unit-of-work (`using var batch = …`) eller städa minst bort posten i slutet av varje
+  request. Större ingrepp — egen commit.
+- [ ] **Ett "#new"-mail utan orderblock stoppar all mailinläsning** —
+  `FolioPatronDataProvider.cs:47` gör `pnr.Length` utan null-kontroll; undantaget blir
+  `SourcePollingException` och hela hämtningen avbryts vid varje körning så länge mailet ligger kvar.
+  Fejken i isolerat läge null-kontrollerar, så det syns inte på testservern. Hantera per mail.
+- [ ] **Tidszon på Linux** — App Service för Linux kör UTC och `WEBSITE_TIME_ZONE` gäller inte där;
+  devcontainern kör `America/Los_Angeles`. Appen har 72 `DateTime.Now` (uppföljningsdatum,
+  påminnelsemailens "idag", anonymiseringsgränsen, `deliveryDate` i publika API:t). Logga
+  `TimeZoneInfo.Local` vid uppstart och varna om den inte är Europe/Stockholm; sätt `TZ` i
+  devcontainern. 🖐️ Sätt `TZ=Europe/Stockholm` i App Settings på båda Linux-apparna, och för in
+  beslutet i tabellen ovan.
+- [ ] **Runnerns timeout dödar inte barnprocesser** — `claudeborgen/runner/lib/exec.mjs:24-31`
+  dödar bara `bash -c`; `close` väntar på `dotnet test` m.fl. som lever vidare. Ett hängande test
+  låser kön för alltid. Starta med `detached: true` och döda processgruppen.
+
+### Mail och schemalagda jobb
+
+- [ ] **Ett trasigt mail döljer alla efterföljande** — `MicrosoftGraphMailWebApi.cs:175-189` har
+  try/catch runt hela loopen; tomt `toRecipients` (bara BCC) eller saknat `from` kastar. Felhantera per
+  mail (gör det till ERROR). Bara första sidan (10 mail) läses.
+- [ ] **Misslyckad arkivering ger dubbletter** — `ChalmersOrderItemsMailSource.cs:205-213` (och
+  276, 378): ordern skapas/uppdateras först, och om arkiveringen sedan kastar ligger mailet kvar och
+  bearbetas igen nästa körning. Spara Graph-meddelandets id och hoppa över redan inlästa. Kommentaren
+  om att ERROR-mail lämnas kvar stämmer inte — `ForwardMailMessage` raderar som standard.
+- [ ] **Jobb kan köras samtidigt** — `SystemSurfaceController.Update`/`SendOutAutomaticMailsThatAreDue`
+  saknar skydd mot överlapp (långsam körning, cron-omförsök, manuell knapp): dubbla ordrar och dubbla
+  påminnelsemail. Icke-blockerande `SemaphoreSlim.Wait(0)` per jobb.
+- [ ] **Påminnelser på exakt datum tappas** — `AutomaticMailSendingEngine.cs:53-74` jämför
+  `now.Date == dueDate±N`; en dag som hoppas över (indexombyggnad, fel, överlapp) tappas för gott.
+  Byt till "på eller efter datum och inte redan skickad" med en markering på ordern.
+- [ ] **En order som kastar stoppar hela `Update`** — `ConvertOrdersWithExpiredFollowUpDate…`
+  (`SystemSurfaceController.cs:230-245`) saknar try/catch per order, till skillnad från
+  `AnonymizeOldOrderItems`; mailhämtningen hoppas då över vid varje körning.
+- [ ] **Misslyckad indexombyggnad stoppar jobben tills omstart** — `LuceneOrderItemSearcher.cs:294-300`
+  lämnar `_rebuilding = true`.
+- [ ] **Vidarebefordran byggs som JSON med strängar** — `MicrosoftGraphMailWebApi.cs:129`; `"` i
+  avsändarnamnet ger 400 och mailet fastnar. Använd `JsonConvert.SerializeObject`.
+- [ ] **HTTP-klienter och token** — singleton-`HttpClient` utan `PooledConnectionLifetime`
+  (`Bootstrapper.cs:45`), MSAL-appen byggs om vid varje anrop (tokencachen används aldrig),
+  `FolioConnection.SetToken` utan lås, oescapade frågor i `PdbPersonDataProvider.cs:51,65` och i
+  FOLIO-frågan i `FolioPatronDataProvider.GetPatrons`. 8 `WebRequest.Create` (SYSLIB0014) kvar.
+
+### Lagring
+
+- [ ] **Medlemslagringen kan tömmas** — `MemberFileStore.Load` returnerar `[]` vid läsfel, så ett
+  tillfälligt diskfel under `CreateMember` sparar en fil med bara det nya kontot; låset täcker inte
+  hela läs–ändra–skriv. Lägg till `Update(Func<…>)` under låset och kasta vid läsfel.
+- [ ] **Indexfel efter sparad fil** — `FileOrderItemManager.cs:1156-1164`: kastar `Added` registreras
+  aldrig OrderId, och mailhämtningen skapar ordern igen. Registrera först; indexering best-effort.
+- [ ] **Synken av indexkopian jämför bara namn och längd** — `LuceneOrderItemSearcher.cs:415-420`;
+  efter en ombyggnad kan kopian blanda filer från två index. Töm kopian när `Restore` returnerat false.
+- [ ] **Underhållets `Rebuild` håller skrivlåset under hela läsningen** — `LuceneOrderItemSearcher.cs:318-335`.
+- [ ] **Mediarensning kan lämna döda bilagelänkar** — `MaintenanceSurfaceController.cs:81-86`.
+- [ ] **Delad `System.Random` från flera trådar** — `FileOrderItemManager.cs:44`; använd `Random.Shared`.
+- [ ] **Migreringens antalskontroll kan inte slå fel** — `MigrationRunner.cs:70,86`; räkna filerna på
+  disk och log-/bilageantal ur dem.
+
+### Säkerhet och behörighet
+
+- [ ] ❓ **CSRF-skydd** — antiforgery finns bara på inloggning och lösenordsbyte, och flera ändrande
+  actions nås med GET (`SetOrderItemStatus`, `SetOrderItemType`, `SetOrderItemDeliveryLibrary`,
+  `SetOrderItemPurchaseLibrary`, `SetProvider`, `FetchPatronDataUsingSierraId`; lås-actionerna i
+  `OrderItemSurfaceController` saknar verb). Beslut: global
+  `AutoValidateAntiforgeryToken` med token-header i `$.ajaxSetup`, eller bara GET → POST?
+- [ ] ❓ **QR-endpointen för mottagning på filial** — `OrderItemReceivedAtBranchSurfaceController`.
+  Signerad länk på nya följesedlar, plus begränsning av anropstakten? Hänger ihop med punkten om
+  redan utskrivna följesedlar i fas 11.
+- [ ] ❓ **Begränsa inloggningsförsök och stärk lösenordshasharna** — `LoginSurfaceController`,
+  `FileMembershipProvider` (IdentityV2). Rate limiter per IP+login; IdentityV3 med omhashning vid
+  inloggning?
+- [ ] **Borttaget eller nedgraderat konto behåller sin session** — rollerna ligger i cookien (14 dagar
+  glidande). Läs om kontot i `OnValidatePrincipal`.
+- [ ] **Låsidentiteten i `ChalmersILL_memberId`-cookien** — `MemberInfoManager.cs`: går ut efter 1 dag
+  (då får alla id 0 och delar lås), är osignerad, och ett felaktigt värde ger 500 på varje request.
+  Hämta id och namn från inloggningens claims.
+- [ ] **Cron-kontrollen** — `SystemSurfaceController.IsRequestAuthorized`: basera localhost-undantaget
+  på `IPAddress.IsLoopback(Connection.RemoteIpAddress)`; överväg en delad hemlighet som Claudeborgens
+  agent-API.
+- [ ] **`NotificationHub` saknar `[Authorize]`** — `SignalR/NotificationHub.cs`.
+- [ ] **`/Error` finns inte** — `Program.cs:144`; i Production blir varje fel en tom 500 och
+  låsskärmen fastnar (anrop utan `.fail`, t.ex. `ChalmersILL.cshtml:59`, `chalmers.ill.js:1144,1157`).
+- [ ] **`ImportFromUrl` hämtar godtyckliga adresser** — blockera privata/link-local adresser och följ
+  inte omdirigeringar.
+- [ ] **Oescapade värden i DOM** — `ChalmersILLStatisticsPage.cshtml:169,501`,
+  `Chalmers.ILL.Action.PatronData.cshtml:107`; sökningen på rad 84 URL-kodar inte frågan.
+- [ ] **Webbläsarbibliotek med kända sårbarheter** — jQuery 2.1.3, Bootstrap 3.0.3, moment 2.9.0 i
+  `wwwroot/lib`. Uppgradering kräver genomkörning i webbläsaren (`.error(` på `chalmers.ill.js:1130`).
+- [ ] ❓ **Publika status-API:t** — `PublicDataSurfaceController` (anonym, CORS `*`) lämnar ut
+  lånetitlar per recordId. Dokumenterat och avsiktligt, men är integritetsavvägningen rätt?
+
+### Claudeborgen
+
+- [ ] **Misslyckad push tappar rundans arbete** — `runner/lib/workspace.mjs:110-111`,
+  `round.mjs:104-109,150-157`: nästa `prepare` kör `checkout -B` och kastar commiten; misslyckas svaret
+  efter push rapporteras felaktigt "Inget har pushats" och commiten registreras aldrig.
+- [ ] **Inget i koden hindrar Claude från att själv committa/pusha** — spara HEAD och gren före
+  rundan och underkänn den om de flyttats (eller om `origin/test` rört sig).
+- [ ] **Loopskydden** — systemmeddelanden räknas som ny input (`round.mjs:15`), räknarna finns bara i
+  minnet, och idé- och uppgiftsloopen har varsin budgeträknare (dubbla dagstaket).
+- [ ] **Återupptagen session vet inte att arbetet stashats** — `round.mjs:134,153`.
+- [ ] **Claim saknar runner-id och typkontroll** — `ClaudeborgenService.cs:706-717`.
+- [ ] **Samtal som fastnat i ClaudeWorking går inte att stänga** — IT-åtgärd "släpp" saknas.
+- [ ] **`ReportCrash` tappar ett mänskligt meddelande** — `ClaudeborgenService.cs:872`; gör samma
+  `HumanMessageAfter`-kontroll som `Reply`.
+- [ ] **`deploy.mjs`:s GitHub-kontroll** — ignorerar fel från `git fetch`, saknar `--prune` och godtar
+  alla fjärrgrenar.
+
+### Frontend, städning och dokumentation
+
+- [ ] **SignalR-uppdateringen av listan** — `chalmers.ill.js:617-618` skriver till kolumnen
+  `createDate` som inte renderas (uppdatera `data-fud`), och `match()[0]` på rad 644 är alltid tom.
+- [ ] **Reservbilden** — `ChalmersILL.cshtml:59`: `~` i JS-strängen löses inte upp.
+- [ ] **Död kod** — JS-funktionerna `TEMPsetOrderItemDeliveryReceived`, `lendBook`,
+  `setOrderItemDeliveryReceivedAtBranch`, `loadLogItems`, `fetchDataFromSierraUsingLibraryCardNumber`,
+  `reapplyListFilterAndUpdateCounters`, `reapplyLibraryListFilterAndUpdateCounters`,
+  `resetListFilterAndUpdateCounters`, `resetFilterButtons`; endpoints utan anropare
+  (`SetIsAnonymizedOnMultiple`, `SetArticleAvailableForPickupAtBranch`, `FetchPatronDataUsingLcnOrPnr`,
+  `OrderItemResetAllAnonymizationFlagsSurface`, `OrderItemSearchSurface`, `GetLogItems`,
+  `GetLogItemsAsPartial`, `BookCirculationSurface/Loaned`); klasserna `DictionaryExtensions`,
+  `BarCodeQuery`, `ChalmersILLEditTemplatesModel`, `MediaItemNotFoundException`,
+  `SierraConnectionException`; `wwwroot/images/Thumbs.db`; oanvänd konfiguration
+  (`UseMicrosoftGraphMailService`, Exchange-login/lösenord, `PatronCacheSolr*`) med oregistrerade
+  `SierraCache`/`SolrLibcdksAffiliationDataProvider`. Verifiera med grep före borttagning.
+- [ ] **log4net städar inte datumrullade filer** — `maxSizeRollBackups` gäller inte `rollingStyle=Date`.
+- [ ] **Kompilatorvarningar** — CA2200 (`FolioPatronDataProvider.cs:231`), CS8073 ×3, SYSLIB0013, MVC1000 ×2.
+- [ ] **`Migration/hammer-api-method.pl` fungerar inte bakom `[Authorize]`** — rätta eller ta bort,
+  och rätta anteckningen i "Städning".
+- [ ] **Dokumentation som inte stämmer** — DESIGN.md ("Säkerhet") och `Bootstrapper.cs:144-147` säger
+  att IsolationGuard stoppar uppstarten (den varnar sedan 2026-12-08); `e2e/scenarios/SCENARIOS.md`
+  säger att lås-kollisionen återstår och kallar `BookCirculationSurfaceController` maskin-till-maskin;
+  kommentaren i `Program.cs` om `/Scripts` och `/Css`; "Båda projekten" i CLAUDE.md:s Testrutiner.
+
+---
+
 ## Fas 11: Genomtestning före driftsättning
 
 Umbraco-borttagningen och .NET Framework-borttagningen driftsätts tillsammans, efter en samlad

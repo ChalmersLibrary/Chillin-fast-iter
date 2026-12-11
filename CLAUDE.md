@@ -28,6 +28,10 @@ Projektet genomgår två migreringar i följd:
    webbläsartesterna med Playwright i [e2e/](e2e/README.md)), och därifrån ska webbläsarkontroll
    användas löpande genom fas 3–8 — inte sparas till slutet.
 
+   **Fas 10c** är fynden från helgranskningen 2026-12-10 (latenta fel i lagring, mail/jobb, säkerhet,
+   Claudeborgen). Tas i ordning före fas 11; säkerhetspunkterna är medvetet kortfattade eftersom repot
+   är publikt.
+
    **Fas 11** är avstämningslistan för genomtestningen före driftsättning, inklusive de punkter från
    Umbraco-borttagningen som ännu är markerade "ej verifierat i webbläsare".
 
