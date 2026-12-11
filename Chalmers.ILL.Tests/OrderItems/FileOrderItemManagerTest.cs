@@ -98,6 +98,40 @@ namespace Chalmers.ILL.Tests.OrderItems
             Assert.AreEqual(nodeId, byOrderId.NodeId);
         }
 
+        // UpdateDate is what AnonymizeOldOrderItems selects on ("updateDate:[* TO now-1y]"), so it
+        // must follow the last change, not the creation - as OrderItemsDbContext.SaveChanges did for
+        // every modified entity. Otherwise an order delivered yesterday but created over a year ago
+        // is anonymized by the next cron run.
+        [TestMethod]
+        public void SavingAChange_MovesUpdateDate_InTheFileAndInTheIndex()
+        {
+            var manager = CreateManager(out var searcher, out _);
+            var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
+            var created = manager.GetOrderItem(nodeId).UpdateDate;
+            System.Threading.Thread.Sleep(20);
+            searcher.Reset();
+
+            manager.SetReference(nodeId, "ändrad", "evt-1");
+
+            var saved = manager.GetOrderItem(nodeId).UpdateDate;
+            Assert.IsTrue(saved > created, $"UpdateDate stayed at {created:O} after a change");
+            Assert.AreEqual(saved, searcher.ModifiedCalls.Single().UpdateDate);
+        }
+
+        [TestMethod]
+        public void ChainedChanges_MoveUpdateDateWhenFlushed()
+        {
+            var manager = CreateManager();
+            var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
+            var created = manager.GetOrderItem(nodeId).UpdateDate;
+            System.Threading.Thread.Sleep(20);
+
+            manager.SetReference(nodeId, "ändrad", "evt-1", false, false);
+            manager.AddLogItem(nodeId, "LOG", "en rad", "evt-1");
+
+            Assert.IsTrue(manager.GetOrderItem(nodeId).UpdateDate > created);
+        }
+
         [TestMethod]
         public void GetOrderItem_UnknownNodeId_ReturnsNull()
         {

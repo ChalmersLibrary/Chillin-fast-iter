@@ -1152,6 +1152,13 @@ namespace Chalmers.ILL.OrderItems
             if (!_threadIdToPendingOrder.TryGetValue(threadId, out var pending))
                 return;
 
+            if (!pending.IsNew)
+            {
+                // As OrderItemsDbContext.SaveChanges did for every modified order. AnonymizeOldOrderItems
+                // selects on updateDate, so this must follow the last change, not the creation.
+                pending.Item.UpdateDate = DateTime.Now;
+            }
+
             FillOutStuff(pending.Item);
             SaveOrderToDisk(pending.Item);
 

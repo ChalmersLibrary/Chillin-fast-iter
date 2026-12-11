@@ -2778,11 +2778,15 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   e2e IMPORT-004 kontrollerar headrarna mot den körande appen. Filnamnet i knapparna efter
   uppladdning escapas nu också (`uploadDocument`). Kvar till fas 11: att PDF faktiskt visas i
   webbläsaren och en bilaga av annan typ laddas ned.
-- [ ] **`UpdateDate` uppdateras aldrig vid sparning** — `FileOrderItemManager.Flush` (rad ~1147).
+- [x] **`UpdateDate` uppdateras aldrig vid sparning** — `FileOrderItemManager.Flush` (rad ~1147).
   Sätts bara vid skapande (rad 719, 1131); `OrderItemsDbContext.SaveChanges` satte den förr vid varje
   ändring. Följd: `AnonymizeOldOrderItems` (`updateDate:[* TO now-1y]`) anonymiserar en order ett år
   efter *skapandet*, även om den levererades i går — oåterkalleligt. Sätt `UpdateDate = DateTime.Now`
   för befintliga ordrar i `Flush`.
+  Gjort 2026-12-11: `Flush` sätter `UpdateDate` för varje sparning av en befintlig order, före
+  indexeringen. Till skillnad från EF räknas även en sparning utan faktisk ändring — utan praktisk
+  betydelse, eftersom redan låsningen (`SetEditedByData`) är en ändring. Migrerade ordrar har rätt
+  värde från SQL; ordrar ändrade på snabbtestservern sedan fas 7 har det inte (bara testdata).
 - [ ] **Läsning före lås ger tappade uppdateringar** — `FileOrderItemManager.cs:1050-1054` läser
   ordern från disk innan `AcquireLock`. Mailhämtningen kan då skriva över en handläggares samtidiga
   ändringar. Ta låset först, läs sedan.
