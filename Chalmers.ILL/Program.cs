@@ -26,6 +26,9 @@ using System.IO;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Before anything reads the clock - see AppTimeZone. Logged once log4net is configured below.
+var timeZoneMessage = AppTimeZone.Apply(builder.Configuration["Chillin:TimeZone"]);
+
 // The parameterless XmlConfigurator.Configure() discovers its config via Web.config's
 // <log4net configSource="..."> section - which Kestrel never reads (that was already
 // questionable under System.Web, since it relied on ConfigurationManager resolving against the
@@ -35,6 +38,11 @@ LogConfiguration.Configure(
     log4net.LogManager.GetRepository(typeof(Program).Assembly),
     new FileInfo(Path.Combine(AppContext.BaseDirectory, "Config", "log4net.config")),
     new DefaultChillinConfiguration(builder.Configuration, builder.Environment).DataPath);
+log4net.LogManager.GetLogger(typeof(AppTimeZone)).Info(timeZoneMessage);
+if (timeZoneMessage.StartsWith("VARNING"))
+{
+    Console.Error.WriteLine(timeZoneMessage);
+}
 
 builder.WebHost.ConfigureKestrel(options =>
 {

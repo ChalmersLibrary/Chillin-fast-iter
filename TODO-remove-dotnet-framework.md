@@ -49,6 +49,7 @@ Dessa är avstämda med användaren 2026-09-09/10 och ska inte omprövas utan ny
 | Sökning | **Lucene.NET-index på lokal disk med en kopia under `DataPath`, Elasticsearch borttaget helt** — även mallarna och chillin-texterna, som nu är filer. Indexet är den enda vägen för sökning, statistik, bulkdata och de få icke-nyckelbaserade uppslagen. Uppstart läser tillbaka kopian; saknas den byggs indexet om från orderfilerna i bakgrunden. Se "Ersätt Elasticsearch med Lucene.NET" före fas 11. *(Ersätter beslutet "Elasticsearch är oförändrat"; avstämt 2026-11-09 efter ett mätförsök. Lokal disk med kopia avstämt 2026-11-11, efter mätningar på snabbtestservern.)* |
 | Driftmiljö | **Azure App Service för Linux** (webbapp, inte container). Byte från dagens Windows-plan — valt för dev/drift-paritet, se fas 10. Kräver ny App Service-plan; kod­arbetet är identiskt oavsett. |
 | Utvecklingsmiljö | **Linux**, direkt och i devcontainer. Samma OS som drift, vilket är hela poängen. |
+| Tidszon | **Europe/Stockholm, satt av appen själv** (`Chillin:TimeZone`, `Configuration/AppTimeZone.cs`) vid uppstart — inte via `WEBSITE_TIME_ZONE` (gäller inte på Linux) eller `TZ` i App Settings, och oberoende av devcontainerns tidszon. Orderdatan är serverns väggklocka, så den måste vara svensk tid överallt. *(2026-12-11, fas 10c)* |
 | Skalning | **Enkelinstans.** Liten app. Ingen SignalR-backplane behövs, inga utskalningsproblem för filbaserad lagring. Dokumenteras som förutsättning så att en framtida utskalning inte tyst bryter funktionalitet. |
 | Konfigurationsfiler | `members.json` läggs upp **manuellt utanför `wwwroot`**, i en katalog som är åtkomlig via Kudu (t.ex. under hemmappen). Sökvägen görs konfigurerbar. Se fas 10. `chillinPrevalues.json` finns inte längre — värdena är hårdkodade i `UmbracoApi/ChillinOrderConfiguration.cs` istället, samma för Live och isolerat läge. *(Ersätter tidigare beslut om att chillinPrevalues.json också laddas upp manuellt; föll när det stod klart att värdena redan är hårdkodade i appkoden — en fil vore bara en indirektion. 2026-09-18.)* |
 | Mail | **Graph-vägen är den som körs i drift.** EWS (`ExchangeMailWebApi.cs`, `EWS-Api-2.0`) tas bort helt, inte migreras. |
@@ -2821,12 +2822,18 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   inte" utan FOLIO-anrop när varken kortnummer eller personnummer finns. e2e INBOX-004 (faller utan
   rättningen: mailet låg kvar och fallerade vid varje hämtning), enhetstest
   `FolioPatronDataProviderTest`.
-- [ ] **Tidszon på Linux** — App Service för Linux kör UTC och `WEBSITE_TIME_ZONE` gäller inte där;
+- [x] **Tidszon på Linux** — App Service för Linux kör UTC och `WEBSITE_TIME_ZONE` gäller inte där;
   devcontainern kör `America/Los_Angeles`. Appen har 72 `DateTime.Now` (uppföljningsdatum,
   påminnelsemailens "idag", anonymiseringsgränsen, `deliveryDate` i publika API:t). Logga
   `TimeZoneInfo.Local` vid uppstart och varna om den inte är Europe/Stockholm; sätt `TZ` i
   devcontainern. 🖐️ Sätt `TZ=Europe/Stockholm` i App Settings på båda Linux-apparna, och för in
   beslutet i tabellen ovan.
+  Gjort 2026-12-11, på ett annat sätt än det föreslagna: appen sätter själv `TZ` från
+  `Chillin:TimeZone` (standard Europe/Stockholm) och tömmer `TimeZoneInfo`-cachen innan något läser
+  klockan; resultatet loggas vid uppstart, och en okänd zon ger en VARNING i loggen och på stderr.
+  Ingen App Setting behövs alltså, och devcontainern behöver inte ändras (den är skrivskyddad).
+  Playwright-webbläsaren körs också i svensk tid. Kvar till fas 11: kontrollera startraden
+  "Tidszon: Europe/Stockholm" i loggen på App Service (kräver tzdata i bilden, se ICU-punkten).
 - [ ] **Runnerns timeout dödar inte barnprocesser** — `claudeborgen/runner/lib/exec.mjs:24-31`
   dödar bara `bash -c`; `close` väntar på `dotnet test` m.fl. som lever vidare. Ett hängande test
   låser kön för alltid. Starta med `detached: true` och döda processgruppen.

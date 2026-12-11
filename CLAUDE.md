@@ -140,6 +140,8 @@ aktuella läget på grenen, inte bara startpunkten för det arbete som återstå
 - **Isolerat läge (fas 6/10):** `Chillin:Isolated=true` slår om ett antal DI-registreringar i
   `Bootstrapper.cs` till filbaserade fejkar (mail, låntagaruppslag, FOLIO) för en avskuren
   testserver utan riktiga integrationer. Se `IsolationGuard` och "Fastställda designbeslut" ovan.
+- **Tidszon:** appen sätter själv svensk tid vid uppstart (`Chillin:TimeZone`, `AppTimeZone`), oavsett
+  maskinens tidszon — orderdatan är serverns `DateTime.Now`. Lita inte på maskinens `TZ`.
 - `INotifier.ReportNewOrderItemUpdate` har bara `OrderItemModel`-overloaden kvar; `IContent`-overloaden
   är borttagen.
 - **Enkelinstans är en hård förutsättning, inte bara en skalningsdetalj** (se "Fastställda

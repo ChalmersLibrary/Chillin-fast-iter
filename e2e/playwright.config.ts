@@ -21,6 +21,9 @@ export default defineConfig({
     navigationTimeout: 120_000,
     launchOptions: {
       executablePath,
+      // The app runs in Swedish time (Chillin:TimeZone), and so do the staff's browsers. Set on
+      // the browser process, not as timezoneId, so contexts made by hand in fixtures.ts get it too.
+      env: { ...process.env, TZ: "Europe/Stockholm" },
       // The devcontainer has ~1.8 GB RAM in total, shared with the app and Playwright itself, so
       // Chromium is run as lean as it goes - otherwise page cache thrashes and a login page takes
       // minutes. These flags drop background services and extra processes, not any page behaviour.
