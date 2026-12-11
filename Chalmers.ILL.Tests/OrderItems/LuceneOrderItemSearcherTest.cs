@@ -546,6 +546,32 @@ namespace Chalmers.ILL.Tests.OrderItems
             CollectionAssert.AreEquivalent(new[] { 100, 101 }, restored.Search("*").Select(o => o.NodeId).ToList());
         }
 
+        private sealed class UnserializableOrder : OrderItemModel
+        {
+            public string Boom => throw new IOException("simulated index write failure");
+        }
+
+        // The order file is saved but the index update fails. A later sync must not drop the
+        // order from the pending list, or the next start never catches it up.
+        [TestMethod]
+        public void FailedWrite_StaysPendingThroughLaterSyncs_AndIsCaughtUpAtTheNextStart()
+        {
+            var dataPath = NewDataPath();
+            var searcher = CreateSearcher(dataPath);
+            searcher.EnsureOpen();
+            WriteOrderFile(dataPath, NewOrder(7, status: "Ny"));
+            Assert.ThrowsException<OrderItemSearchIndexingException>(() => searcher.Added(new UnserializableOrder { NodeId = 7 }));
+
+            var later = NewOrder(8, status: "Ny");
+            WriteOrderFile(dataPath, later);
+            searcher.Added(later);
+            searcher.SyncToBackup();
+
+            CollectionAssert.Contains(File.ReadAllLines(PendingPath(dataPath)), "7");
+            var restarted = CreateSearcher(CopyAsIfCrashedNow(dataPath));
+            CollectionAssert.AreEquivalent(new[] { 7, 8 }, restarted.Search("*").Select(o => o.NodeId).ToList());
+        }
+
         [TestMethod]
         public void Sync_KeepsChangesItDidNotCoverInThePendingList()
         {

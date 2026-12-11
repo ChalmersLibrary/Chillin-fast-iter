@@ -2899,10 +2899,12 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   och kastar om filen finns men inte går att läsa (eller är tom); `MemberAdminService` och
   `FileMembershipProvider.ChangePassword` går via den. `Load` (inloggning, roller) ger fortfarande
   `[]` med loggat fel. `MemberFileStoreTest`.
-- [ ] **Indexfel efter sparad fil** — `FileOrderItemManager.cs:1156-1164`: kastar `Added` registreras
+- [x] **Indexfel efter sparad fil** — `FileOrderItemManager.cs:1156-1164`: kastar `Added` registreras
   aldrig OrderId, och mailhämtningen skapar ordern igen. Registrera först; indexering best-effort.
-  *Delvis 2026-12-11: OrderId registreras nu före indexeringen (`Save`). Kvar: att indexfel inte ska
-  ge en dubblett från mailhämtningen.*
+  Gjort 2026-12-11: OrderId registreras före indexeringen, och ett indexfel efter sparad fil loggas
+  i stället för att kastas (`FileOrderItemManager.UpdateIndex`) — anroparen ser ändringen som gjord.
+  Ordern ligger kvar i indexets pending-lista även genom senare synkar (`_failedWrites`), så nästa
+  uppstart hämtar ikapp den. Tester i `FileOrderItemManagerTest` och `LuceneOrderItemSearcherTest`.
 - [ ] **Synken av indexkopian jämför bara namn och längd** — `LuceneOrderItemSearcher.cs:415-420`;
   efter en ombyggnad kan kopian blanda filer från två index. Töm kopian när `Restore` returnerat false.
 - [ ] **Underhållets `Rebuild` håller skrivlåset under hela läsningen** — `LuceneOrderItemSearcher.cs:318-335`.

@@ -453,6 +453,40 @@ namespace Chalmers.ILL.Tests.OrderItems
             public void PopulateModelWithAvailableValues(OrderItemPageModelBase model) { }
         }
 
+        private sealed class FailingIndexSearcher : IOrderItemSearcher
+        {
+            public IEnumerable<OrderItemModel> Search(string query) => new List<OrderItemModel>();
+            public SearchResult Search(string query, int start, int size) => new SearchResult { Items = new List<OrderItemModel>(), Count = 0 };
+            public IEnumerable<OrderItemModel> Search(string query, int size, string[] fields) => new List<OrderItemModel>();
+            public IEnumerable<string> AggregatedProviders() => new List<string>();
+            public void Added(OrderItemModel item) => throw new OrderItemSearchIndexingException("disk full");
+            public void Modified(OrderItemModel item) => throw new OrderItemSearchIndexingException("disk full");
+            public void Deleted(OrderItemModel item) => throw new OrderItemSearchIndexingException("disk full");
+            public int Rebuild(IEnumerable<OrderItemModel> items) => 0;
+        }
+
+        // The file is the order; the index is derived from it (and caught up from its pending list
+        // at the next start). An index failure after the file is saved must not make the caller
+        // believe the order wasn't made - the mail poll would make it again.
+        [TestMethod]
+        public void IndexFailsAfterTheFileIsSaved_TheChangeStandsAndNothingIsThrown()
+        {
+            var dataPath = Path.Combine(Path.GetTempPath(), "chillin-fileorderitemmanager-test-" + Guid.NewGuid());
+            var config = new StubChillinConfiguration { DataPath = dataPath };
+            var notifier = new RecordingNotifier();
+            var manager = new FileOrderItemManager(new StubChillinOrderConfiguration(), new FailingIndexSearcher(), config, new NodeIdGenerator(config), new OrderIdIndex(config));
+            manager.SetNotifier(notifier);
+
+            var item = NewOrderItem();
+            item.OrderId = "cthb-index01";
+            var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(item);
+            manager.AddLogItem(nodeId, "LOG", "efter indexfelet", "ev1");
+
+            var saved = manager.GetOrderItem("cthb-index01");
+            Assert.AreEqual(nodeId, saved.NodeId);
+            Assert.IsTrue(saved.LogItemsList.Any(l => l.Message == "efter indexfelet"));
+        }
+
         public class RecordingOrderItemSearcher : IOrderItemSearcher
         {
             public List<OrderItemModel> AddedCalls { get; } = new List<OrderItemModel>();

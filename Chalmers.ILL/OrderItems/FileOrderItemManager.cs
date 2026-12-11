@@ -1134,12 +1134,8 @@ namespace Chalmers.ILL.OrderItems
                     {
                         _orderIdIndex.Register(item.OrderId, item.NodeId);
                     }
-                    _orderItemSearcher.Added(item);
                 }
-                else
-                {
-                    _orderItemSearcher.Modified(item);
-                }
+                UpdateIndex(item, isNew);
             }
             finally
             {
@@ -1150,6 +1146,26 @@ namespace Chalmers.ILL.OrderItems
             if (doSignal)
             {
                 _notifier.ReportNewOrderItemUpdate(item);
+            }
+        }
+
+        // The saved file is the order; the index only mirrors it. Once the file is written the change
+        // has happened, so an index failure is logged rather than thrown: a caller told "failed"
+        // would redo it (the mail poll made the order a second time). The searcher notes the order
+        // in its pending list before writing, so the next start brings the index up to date.
+        private void UpdateIndex(OrderItemModel item, bool isNew)
+        {
+            try
+            {
+                if (isNew)
+                    _orderItemSearcher.Added(item);
+                else
+                    _orderItemSearcher.Modified(item);
+            }
+            catch (Exception e)
+            {
+                _log.Error("Order " + item.NodeId + " (" + item.OrderId + ") is saved, but the search index could not be updated. "
+                    + "It is caught up at the next start.", e);
             }
         }
 

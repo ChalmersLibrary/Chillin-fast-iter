@@ -88,6 +88,9 @@ namespace Chalmers.ILL.OrderItems
         private readonly string _localPath;
         private readonly string _backupPath;
         private readonly string _pendingPath;
+        // NodeIds whose index update failed in this process: the index lacks the change, so a
+        // sync must keep them in the pending list for the next start's CatchUp.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _failedWrites = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
         private readonly bool _rebuildInBackground;
         private readonly object _writeLock = new object();
         private readonly object _syncLock = new object();
@@ -381,6 +384,7 @@ namespace Chalmers.ILL.OrderItems
                 }
                 catch (Exception e)
                 {
+                    _failedWrites[id] = true;
                     throw new OrderItemSearchIndexingException("Failed to update the search index.", e);
                 }
                 Searchers.MaybeRefreshBlocking();
@@ -471,7 +475,9 @@ namespace Chalmers.ILL.OrderItems
                     if (File.Exists(_pendingPath))
                     {
                         var all = File.ReadAllBytes(_pendingPath);
-                        File.WriteAllBytes(_pendingPath, all.Skip((int)Math.Min(pendingCovered, all.Length)).ToArray());
+                        var failed = string.Concat(_failedWrites.Keys.Select(id => id + "\n"));
+                        File.WriteAllBytes(_pendingPath, System.Text.Encoding.ASCII.GetBytes(failed)
+                            .Concat(all.Skip((int)Math.Min(pendingCovered, all.Length))).ToArray());
                     }
                 }
             }
