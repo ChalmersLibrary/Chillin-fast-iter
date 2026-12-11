@@ -2834,9 +2834,13 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   Ingen App Setting behövs alltså, och devcontainern behöver inte ändras (den är skrivskyddad).
   Playwright-webbläsaren körs också i svensk tid. Kvar till fas 11: kontrollera startraden
   "Tidszon: Europe/Stockholm" i loggen på App Service (kräver tzdata i bilden, se ICU-punkten).
-- [ ] **Runnerns timeout dödar inte barnprocesser** — `claudeborgen/runner/lib/exec.mjs:24-31`
+- [x] **Runnerns timeout dödar inte barnprocesser** — `claudeborgen/runner/lib/exec.mjs:24-31`
   dödar bara `bash -c`; `close` väntar på `dotnet test` m.fl. som lever vidare. Ett hängande test
   låser kön för alltid. Starta med `detached: true` och döda processgruppen.
+  Gjort 2026-12-11: varje kommando i egen processgrupp; timeouten skickar SIGTERM till gruppen,
+  SIGKILL efter 10 s, och slutar vänta på utdata efter 15 s. Grupperna dödas också när runnern
+  avslutas (de får inte längre terminalens Ctrl-C). `test/exec.test.mjs`. 🖐️ Runnern på värden
+  behöver `git pull` där (runnerkatalogen ändras inte inifrån devcontainern).
 
 ### Mail och schemalagda jobb
 
