@@ -23,6 +23,8 @@ namespace Chalmers.ILL.MediaItems
         private const string MetaSuffix = ".meta.json";
         private const string TempSuffix = ".tmp";
 
+        private static readonly log4net.ILog _log = log4net.LogManager.GetLogger(typeof(FileMediaItemManager));
+
         private readonly string _dataPath;
         private readonly string _baseUrl;
 
@@ -70,7 +72,7 @@ namespace Chalmers.ILL.MediaItems
             }, data);
         }
 
-        public IList<MediaItemIdAndOrderItemId> DeleteOlderThan(DateTime date)
+        public IList<MediaItemIdAndOrderItemId> DeleteOlderThan(DateTime date, Func<MediaItemIdAndOrderItemId, bool> unlink = null)
         {
             var ret = new List<MediaItemIdAndOrderItemId>();
 
@@ -80,11 +82,27 @@ namespace Chalmers.ILL.MediaItems
             foreach (var metaFile in Directory.GetFiles(MediaDirectory, "*" + MetaSuffix))
             {
                 var id = Path.GetFileName(metaFile).Substring(0, Path.GetFileName(metaFile).Length - MetaSuffix.Length);
-                var meta = JsonConvert.DeserializeObject<MediaItemMeta>(File.ReadAllText(metaFile));
-
-                if (meta.CreateDate < date)
+                MediaItemMeta meta;
+                try
                 {
-                    ret.Add(new MediaItemIdAndOrderItemId(id, meta.OrderItemNodeId));
+                    meta = JsonConvert.DeserializeObject<MediaItemMeta>(File.ReadAllText(metaFile));
+                }
+                catch (Exception e)
+                {
+                    // One unreadable item doesn't stop the rest; it stays for someone to look at.
+                    _log.Error("Media item " + id + " has an unreadable " + MetaSuffix + " - skipped.", e);
+                    continue;
+                }
+
+                if (meta != null && meta.CreateDate < date)
+                {
+                    // The link goes first: a file deleted while its order still links to it is a
+                    // dead link that no later run can find again.
+                    var item = new MediaItemIdAndOrderItemId(id, meta.OrderItemNodeId);
+                    if (unlink != null && !unlink(item))
+                        continue;
+
+                    ret.Add(item);
                     File.Delete(metaFile);
                     File.Delete(PayloadPath(id));
                 }

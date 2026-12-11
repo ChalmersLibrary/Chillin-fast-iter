@@ -2913,7 +2913,11 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   Gjort 2026-12-11: ordrarna uppdateras en i taget under låset och de som inte finns i källan tas
   bort på slutet; indexet är komplett för sökning hela tiden, och en order sparad under tiden behåller
   sin ändring (`_replacing`/`_changedDuringRebuild`).
-- [ ] **Mediarensning kan lämna döda bilagelänkar** — `MaintenanceSurfaceController.cs:81-86`.
+- [x] **Mediarensning kan lämna döda bilagelänkar** — `MaintenanceSurfaceController.cs:81-86`.
+  Gjort 2026-12-11: `DeleteOlderThan(date, unlink)` tar bort orderns länk före filen och behåller
+  bilagor vars länk inte gick att ta bort (nästa körning försöker igen); en order som inte finns
+  räknas som avlänkad, och en oläslig metafil stoppar inte resten. Tester i
+  `MaintenanceSurfaceControllerTest`/`FileMediaItemManagerTest`.
 - [x] **Delad `System.Random` från flera trådar** — `FileOrderItemManager.cs:44`; använd `Random.Shared`.
   Gjort 2026-12-11 i samma commit som väntelistan.
 - [ ] **Migreringens antalskontroll kan inte slå fel** — `MigrationRunner.cs:70,86`; räkna filerna på

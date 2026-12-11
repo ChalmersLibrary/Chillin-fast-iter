@@ -40,6 +40,30 @@ namespace Chalmers.ILL.Tests.Controllers
                 orderItemManager.RemovedConnections);
         }
 
+        // An item whose link can't be removed keeps its file, so the next run tries both again;
+        // the others are cleaned up regardless. An order that no longer exists has no link to remove.
+        [TestMethod]
+        public void RunMaintenanceJobs_ALinkThatCantBeRemoved_KeepsThatItem_AndTheRestAreCleanedUp()
+        {
+            var old = new List<MediaItemIdAndOrderItemId>
+            {
+                new MediaItemIdAndOrderItemId("media-1", 10),
+                new MediaItemIdAndOrderItemId("media-2", 20),
+                new MediaItemIdAndOrderItemId("media-3", 30),
+            };
+            var orderItemManager = new StubOrderItemManager();
+            orderItemManager.FailRemovingFrom[10] = new IOException("disk busy");
+            orderItemManager.FailRemovingFrom[20] = new OrderItemNotFoundException("gone");
+            var media = new StubMediaItemManager(old);
+
+            var response = (NewController(orderItemManager, media).RunMaintenanceJobs() as JsonResult)?.Value as ResultResponse;
+
+            CollectionAssert.AreEqual(new[] { "media-1" }, media.Kept);
+            CollectionAssert.AreEqual(new[] { "30:media-3" }, orderItemManager.RemovedConnections);
+            Assert.IsFalse(response.Success);
+            StringAssert.Contains(response.Message, "Kept 1 old media items");
+        }
+
         [TestMethod]
         public void RunMaintenanceJobs_MediaItemDeletionFails_ReturnsFailureWithoutThrowing()
         {
@@ -164,20 +188,31 @@ namespace Chalmers.ILL.Tests.Controllers
             }
 
             public MediaItemModel CreateMediaItem(string name, int orderItemNodeId, string orderId, System.IO.Stream data, string contentType) => null;
-            public IList<MediaItemIdAndOrderItemId> DeleteOlderThan(DateTime date) => _deleted;
+            public List<string> Kept { get; } = new List<string>();
+            public IList<MediaItemIdAndOrderItemId> DeleteOlderThan(DateTime date, Func<MediaItemIdAndOrderItemId, bool> unlink = null)
+            {
+                var deleted = new List<MediaItemIdAndOrderItemId>();
+                foreach (var item in _deleted)
+                {
+                    if (unlink == null || unlink(item)) deleted.Add(item);
+                    else Kept.Add(item.MediaItemId);
+                }
+                return deleted;
+            }
             public MediaItemModel GetOne(string id) => null;
         }
 
         class ThrowingMediaItemManager : IMediaItemManager
         {
             public MediaItemModel CreateMediaItem(string name, int orderItemNodeId, string orderId, System.IO.Stream data, string contentType) => null;
-            public IList<MediaItemIdAndOrderItemId> DeleteOlderThan(DateTime date) => throw new InvalidOperationException("Storage unavailable.");
+            public IList<MediaItemIdAndOrderItemId> DeleteOlderThan(DateTime date, Func<MediaItemIdAndOrderItemId, bool> unlink = null) => throw new InvalidOperationException("Storage unavailable.");
             public MediaItemModel GetOne(string id) => null;
         }
 
         class StubOrderItemManager : IOrderItemManager
         {
             public List<string> RemovedConnections { get; } = new List<string>();
+            public Dictionary<int, Exception> FailRemovingFrom { get; } = new Dictionary<int, Exception>();
 
             public OrderItemModel GetOrderItem(int nodeId) => null;
             public OrderItemModel GetOrderItem(string orderId) => null;
@@ -194,6 +229,8 @@ namespace Chalmers.ILL.Tests.Controllers
             public void AddSierraDataToLog(int orderItemNodeId, SierraModel sm, string eventId, bool doReindex = true, bool doSignal = true) { }
             public void RemoveConnectionToMediaItem(int orderNodeId, string mediaNodeId, bool doReindex = true, bool doSignal = true)
             {
+                if (FailRemovingFrom.TryGetValue(orderNodeId, out var e))
+                    throw e;
                 RemovedConnections.Add(orderNodeId + ":" + mediaNodeId);
             }
             public void SetFollowUpDateWithoutLogging(int nodeId, DateTime date, bool doReindex = true, bool doSignal = true) { }

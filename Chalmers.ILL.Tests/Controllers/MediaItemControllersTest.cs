@@ -164,7 +164,7 @@ namespace Chalmers.ILL.Tests.Controllers
 
             public MediaItemModel GetOne(string id) => _getOne;
             public MediaItemModel CreateMediaItem(string name, int orderItemNodeId, string orderId, Stream data, string contentType) => _create;
-            public IList<MediaItemIdAndOrderItemId> DeleteOlderThan(DateTime date) => new List<MediaItemIdAndOrderItemId>();
+            public IList<MediaItemIdAndOrderItemId> DeleteOlderThan(DateTime date, Func<MediaItemIdAndOrderItemId, bool> unlink = null) => new List<MediaItemIdAndOrderItemId>();
         }
 
         class StubOrderItemManager : IOrderItemManager

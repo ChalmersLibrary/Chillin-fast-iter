@@ -120,6 +120,33 @@ namespace Chalmers.ILL.Tests.MediaItems
             Assert.IsTrue(IsNotFoundResponse(Controller(manager).GetMediaItem(first.Id)));
         }
 
+        [TestMethod]
+        public void DeleteOlderThan_AnItemWhoseLinkIsNotRemoved_IsKept()
+        {
+            var manager = CreateManager();
+            var kept = Create(manager, nodeId: 10);
+            var deleted = Create(manager, nodeId: 20);
+
+            var result = manager.DeleteOlderThan(DateTime.Now.AddMinutes(5), item => item.OrderItemId != 10);
+
+            CollectionAssert.AreEqual(new[] { deleted.Id }, result.Select(d => d.MediaItemId).ToArray());
+            Assert.IsNotNull(manager.GetOne(kept.Id));
+            Assert.IsNull(manager.GetOne(deleted.Id));
+        }
+
+        [TestMethod]
+        public void DeleteOlderThan_AnUnreadableMetaFile_DoesNotStopTheRest()
+        {
+            var manager = CreateManager(out var dataPath);
+            var broken = Create(manager, nodeId: 10);
+            var old = Create(manager, nodeId: 20);
+            File.WriteAllText(Directory.GetFiles(dataPath, broken.Id + ".meta.json", SearchOption.AllDirectories).Single(), "{ not json");
+
+            var result = manager.DeleteOlderThan(DateTime.Now.AddMinutes(5));
+
+            CollectionAssert.AreEqual(new[] { old.Id }, result.Select(d => d.MediaItemId).ToArray());
+        }
+
         // The id comes straight from the URL - nothing but a GUID may reach a file path.
         [DataTestMethod]
         [DataRow("../members")]

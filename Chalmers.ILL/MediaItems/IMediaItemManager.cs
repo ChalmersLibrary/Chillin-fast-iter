@@ -23,8 +23,11 @@ namespace Chalmers.ILL.MediaItems
         /// Delete all media items that are older than a given date.
         /// </summary>
         /// <param name="date">The limiting date.</param>
+        /// <param name="unlink">Called for each item before it is deleted, to remove the order's link
+        /// to it; an item for which it returns false is kept, to be tried again next time. Null
+        /// deletes without asking.</param>
         /// <returns>A list with the identifiers for the deleted media items.</returns>
-        IList<MediaItemIdAndOrderItemId> DeleteOlderThan(DateTime date);
+        IList<MediaItemIdAndOrderItemId> DeleteOlderThan(DateTime date, Func<MediaItemIdAndOrderItemId, bool> unlink = null);
 
         /// <summary>
         /// Fetch one media item with the given ID.

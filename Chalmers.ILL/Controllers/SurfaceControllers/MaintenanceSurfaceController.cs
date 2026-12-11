@@ -78,11 +78,31 @@ namespace Chalmers.ILL.Controllers.SurfaceControllers
         {
             try
             {
-                var deletedMediaItemIds = _mediaItemManager.DeleteOlderThan(DateTime.Now.AddDays(-30));
-
-                foreach (var idCollection in deletedMediaItemIds)
+                var failed = 0;
+                _mediaItemManager.DeleteOlderThan(DateTime.Now.AddDays(-30), item =>
                 {
-                    _orderItemManager.RemoveConnectionToMediaItem(idCollection.OrderItemId, idCollection.MediaItemId);
+                    try
+                    {
+                        _orderItemManager.RemoveConnectionToMediaItem(item.OrderItemId, item.MediaItemId);
+                        return true;
+                    }
+                    catch (OrderItemNotFoundException)
+                    {
+                        return true; // no order, so no link to it
+                    }
+                    catch (Exception e)
+                    {
+                        // Kept, with its link, until a later run manages both.
+                        _log.Error("Could not remove the link to media item " + item.MediaItemId + " from order " + item.OrderItemId + "; keeping the item.", e);
+                        failed++;
+                        return false;
+                    }
+                });
+
+                if (failed > 0)
+                {
+                    res.Success = false;
+                    res.Message += "Kept " + failed + " old media items whose order links could not be removed. ";
                 }
             }
             catch (Exception e)
