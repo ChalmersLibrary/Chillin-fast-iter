@@ -132,6 +132,44 @@ namespace Chalmers.ILL.Tests.OrderItems
             Assert.IsTrue(manager.GetOrderItem(nodeId).UpdateDate > created);
         }
 
+        // A request holding an order through a doReindex=false chain (e.g. SendMail) and the mail
+        // ingest changing the same order at the same moment. The second writer must wait for the
+        // first and then build on its result - not on a copy read from disk before the wait.
+        [TestMethod]
+        public void ConcurrentChangeToTheSameOrder_WaitsAndKeepsTheOthersChanges()
+        {
+            var manager = CreateManager();
+            var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
+
+            manager.SetReference(nodeId, "från A", "evt-a", false, false); // A now holds the order
+
+            var other = new System.Threading.Thread(() => manager.AddLogItem(nodeId, "LOG", "från B", "evt-b"));
+            other.Start();
+            Assert.IsFalse(other.Join(300), "B should wait for A's lock on the order");
+
+            manager.AddLogItem(nodeId, "LOG", "från A", "evt-a"); // A flushes and releases
+            Assert.IsTrue(other.Join(5000), "B never got the order after A released it");
+
+            var saved = manager.GetOrderItem(nodeId);
+            Assert.AreEqual("från A", saved.Reference, "B overwrote A's change with a stale copy");
+            CollectionAssert.IsSubsetOf(new[] { "från A", "från B" }, saved.LogItemsList.Select(l => l.Message).ToList());
+        }
+
+        [TestMethod]
+        public void SetReference_UnknownNodeId_LeavesNoLockBehind()
+        {
+            var manager = CreateManager();
+
+            Assert.ThrowsException<OrderItemNotFoundException>(() => manager.SetReference(999999, "x", "evt-1"));
+            var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
+
+            var other = new System.Threading.Thread(() => { try { manager.SetReference(999999, "x", "evt-2"); } catch (OrderItemNotFoundException) { } });
+            other.Start();
+            Assert.IsTrue(other.Join(5000), "a lookup of a missing order left its lock taken");
+            manager.SetReference(nodeId, "fungerar", "evt-3");
+            Assert.AreEqual("fungerar", manager.GetOrderItem(nodeId).Reference);
+        }
+
         [TestMethod]
         public void GetOrderItem_UnknownNodeId_ReturnsNull()
         {

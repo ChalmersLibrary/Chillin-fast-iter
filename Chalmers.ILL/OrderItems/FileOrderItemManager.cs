@@ -1047,11 +1047,25 @@ namespace Chalmers.ILL.OrderItems
                 return pending.Item;
             }
 
-            var item = LoadOrderFromDisk(nodeId);
-            if (item == null)
-                return null;
-
+            // Lock first, then read: whoever held the order may have saved it while we waited, and
+            // a copy read before the wait would overwrite that change when we flush.
             AcquireLock(nodeId);
+            OrderItemModel item;
+            try
+            {
+                item = LoadOrderFromDisk(nodeId);
+            }
+            catch
+            {
+                ReleaseLock(nodeId);
+                throw;
+            }
+            if (item == null)
+            {
+                ReleaseLock(nodeId);
+                return null;
+            }
+
             _threadIdToPendingOrder[threadId] = new PendingOrder { NodeId = nodeId, Item = item, IsNew = false };
             return item;
         }

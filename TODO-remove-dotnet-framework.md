@@ -2787,9 +2787,12 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   indexeringen. Till skillnad från EF räknas även en sparning utan faktisk ändring — utan praktisk
   betydelse, eftersom redan låsningen (`SetEditedByData`) är en ändring. Migrerade ordrar har rätt
   värde från SQL; ordrar ändrade på snabbtestservern sedan fas 7 har det inte (bara testdata).
-- [ ] **Läsning före lås ger tappade uppdateringar** — `FileOrderItemManager.cs:1050-1054` läser
+- [x] **Läsning före lås ger tappade uppdateringar** — `FileOrderItemManager.cs:1050-1054` läser
   ordern från disk innan `AcquireLock`. Mailhämtningen kan då skriva över en handläggares samtidiga
   ändringar. Ta låset först, läs sedan.
+  Gjort 2026-12-11: `LoadForMutation` tar låset först och släpper det igen om ordern inte finns
+  eller läsningen kastar. Testat med två trådar mot samma order
+  (`ConcurrentChangeToTheSameOrder_WaitsAndKeepsTheOthersChanges`).
 - [ ] **Trådnycklad väntelista i singletonen** — `_threadIdToPendingOrder` är en vanlig `Dictionary`
   som alla requests skriver i samtidigt, och om kod *utanför* managern kastar mitt i en
   `doReindex=false`-kedja (t.ex. `Convert.ToDateTime` i `OrderItemMailSurfaceController.SendMail`,
