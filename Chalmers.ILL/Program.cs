@@ -168,6 +168,16 @@ app.UseForwardedHeaders(forwardedHeadersOptions);
 // the same way.
 app.UseStaticFiles();
 
+// Unsaved order changes (doReindex=false chains) belong to the request that made them; see
+// OrderChanges. Anything a request leaves unsaved is dropped when it ends.
+app.Use(async (context, next) =>
+{
+    using (Chalmers.ILL.OrderItems.OrderChanges.NewScope())
+    {
+        await next();
+    }
+});
+
 app.UseRouting();
 
 app.UseAuthentication();

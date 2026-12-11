@@ -22,14 +22,16 @@ namespace Chalmers.ILL.OrderItems
     // "Varför det fungerar" in TODO-remove-dotnet-framework.md: every read already pulls the whole
     // aggregate (LogItemsList/AttachmentList/SierraInfo), and there is no relational query anywhere.
     //
-    // The old thread-keyed DbContext dictionary is gone, but the batching behavior it enabled is
-    // NOT incidental - controllers all over the app call Set*/AddLogItem with doReindex=false,
+    // Batching: controllers all over the app call Set*/AddLogItem with doReindex=false,
     // doSignal=false several times in a row, then a final call with the defaults (true, true) to
-    // flush everything together (one disk write, one search index update, one SignalR notify).
-    // _threadIdToPendingOrder replicates exactly that: an in-progress, not-yet-persisted order
-    // keyed by the current managed thread (every request here is synchronous end to end - fas 4,
-    // "noll async-actions" - so thread affinity holds for the lifetime of one request, same
-    // assumption the EF version relied on).
+    // save everything together (one disk write, one search index update, one SignalR notify).
+    // The calls before the final one only *record* the change (OrderChanges, per request/flow);
+    // the final one takes the order's lock, reads the order fresh from disk, replays the recorded
+    // changes on it, saves and releases. The lock is therefore never held between calls: a chain
+    // abandoned halfway (the caller threw) leaves nothing locked, and a change that had to wait
+    // for someone else's save builds on that save rather than on a copy read before the wait.
+    // (Until 2026-12 the batch was a loaded copy keyed by thread id, holding the lock across the
+    // whole chain - see fas 10c in TODO-remove-dotnet-framework.md.)
     public class FileOrderItemManager : IOrderItemManager
     {
         private static readonly log4net.ILog _log = log4net.LogManager.GetLogger(typeof(FileOrderItemManager));
@@ -41,16 +43,18 @@ namespace Chalmers.ILL.OrderItems
         private readonly string _ordersDirectory;
         private readonly NodeIdGenerator _nodeIdGenerator;
         private readonly OrderIdIndex _orderIdIndex;
-        private readonly Random _rand;
-
-        private readonly Dictionary<int, PendingOrder> _threadIdToPendingOrder = new Dictionary<int, PendingOrder>();
         private readonly ConcurrentDictionary<int, SemaphoreSlim> _orderLocks = new ConcurrentDictionary<int, SemaphoreSlim>();
 
-        private class PendingOrder
+        // What a chain of doReindex=false calls has recorded for one order, until the call that saves.
+        private sealed class PendingOrder
         {
-            public int NodeId;
-            public OrderItemModel Item;
-            public bool IsNew;
+            // A new order is not on disk yet and nobody else can reach it, so its changes are
+            // applied to it directly.
+            public OrderItemModel NewOrder;
+
+            // An existing order's changes are replayed on a fresh copy under the lock when saving.
+            // Each returns whether it changed anything; a batch that changed nothing isn't saved.
+            public readonly List<Func<OrderItemModel, bool>> Changes = new List<Func<OrderItemModel, bool>>();
         }
 
         public FileOrderItemManager(
@@ -67,7 +71,6 @@ namespace Chalmers.ILL.OrderItems
             _nodeIdGenerator = nodeIdGenerator;
             _orderIdIndex = orderIdIndex;
             _httpContextAccessor = httpContextAccessor ?? new HttpContextAccessor();
-            _rand = new Random();
         }
 
         public void SetNotifier(INotifier notifier)
@@ -337,7 +340,7 @@ namespace Chalmers.ILL.OrderItems
 
         public string GenerateEventId(int type)
         {
-            return "event-" + _rand.Next(0, 65535).ToString("X4") + "-" + type.ToString("D2");
+            return "event-" + Random.Shared.Next(0, 65535).ToString("X4") + "-" + type.ToString("D2");
         }
 
         public void RemoveConnectionToMediaItem(int orderNodeId, string mediaNodeId, bool doReindex = true, bool doSignal = true)
@@ -689,16 +692,14 @@ namespace Chalmers.ILL.OrderItems
         }
 
         // The EF version's MakeDuplicate touched two entities (the new duplicate and a log entry
-        // on the source) in one SaveChanges batch - this manager only tracks one order's pending
-        // changes per thread at a time (see LoadForMutation), so the two are handled as separate,
-        // sequential operations instead. Nothing calls MakeDuplicate with doReindex=false today,
-        // so both honoring doReindex/doSignal for both halves is a safe, principled choice rather
-        // than a guess.
+        // on the source) in one SaveChanges batch. Here they are two saves: the duplicate is saved
+        // at once - a brand new order with nothing else pending against its NodeId - and the log
+        // entry on the source follows doReindex/doSignal like any other change.
         public void MakeDuplicate(int orderNodeId, string eventId, bool doReindex = true, bool doSignal = true)
         {
-            var source = LoadOrderFromDisk(orderNodeId);
+            var source = LoadForRead(orderNodeId);
             if (source == null)
-                throw new OrderItemNotFoundException("Failed to find order item when trying to set type.");
+                throw new OrderItemNotFoundException("Failed to find order item when trying to make duplicate.");
 
             var sourceOrderId = source.OrderId;
 
@@ -708,31 +709,11 @@ namespace Chalmers.ILL.OrderItems
             var duplicate = JsonConvert.DeserializeObject<OrderItemModel>(JsonConvert.SerializeObject(source));
             var tempOrderId = "cthb-" + Helpers.CalculateMD5Hash(DateTime.Now.Ticks.ToString());
             duplicate.Reference = duplicate.Reference + "\n\nKopia av " + sourceOrderId + ".";
+            AppendLogItem(duplicate, "DUPLICERING", "Skapade denna order som en kopia av " + sourceOrderId + ".", eventId);
 
-            var threadId = Thread.CurrentThread.ManagedThreadId;
-            try
-            {
-                var newNodeId = _nodeIdGenerator.Next();
-                duplicate.NodeId = newNodeId;
-                duplicate.OrderId = tempOrderId.Substring(0, 13) + "-" + newNodeId.ToString();
-                duplicate.CreateDate = DateTime.Now;
-                duplicate.UpdateDate = DateTime.Now;
-                AppendLogItem(duplicate, "DUPLICERING", "Skapade denna order som en kopia av " + sourceOrderId + ".", eventId);
+            var newOrderId = PersistNewOrder(duplicate, tempOrderId, doReindex: true, doSignal: true);
 
-                AcquireLock(newNodeId);
-                _threadIdToPendingOrder[threadId] = new PendingOrder { NodeId = newNodeId, Item = duplicate, IsNew = true };
-                // The duplicate always flushes immediately, regardless of doReindex - it's a brand
-                // new order with nothing else pending against its NodeId, so there is no later call
-                // that could plausibly flush it, unlike an edit to an already-existing order.
-                Flush(threadId, doReindex: true, doSignal: true);
-            }
-            catch
-            {
-                DiscardPending(threadId);
-                throw;
-            }
-
-            AddLogItem(orderNodeId, "DUPLICERING", "Kopia " + duplicate.OrderId + " skapad med denna order som källa.", eventId, doReindex, doSignal);
+            AddLogItem(orderNodeId, "DUPLICERING", "Kopia " + LoadForRead(newOrderId).OrderId + " skapad med denna order som källa.", eventId, doReindex, doSignal);
         }
 
         public void SetEditedByData(int orderNodeId, string memberId, string memberName, bool doReindex = true, bool doSignal = true)
@@ -1027,190 +1008,153 @@ namespace Chalmers.ILL.OrderItems
                 File.Move(tempPath, path);
         }
 
-        // A request for the SAME order that's already pending on this thread reuses the in-memory
-        // (possibly still-unsaved) instance - that's what lets a chain of doReindex=false calls
-        // accumulate into one flush. A request for a DIFFERENT order while one is still pending
-        // would mean two units of work interleaved on one thread, which nothing in this codebase
-        // does today (every batched sequence targets a single nodeId) - fail loudly rather than
-        // silently drop the first order's unflushed changes if that assumption is ever wrong.
-        private OrderItemModel LoadForMutation(int nodeId, int threadId)
-        {
-            if (_threadIdToPendingOrder.TryGetValue(threadId, out var pending))
-            {
-                if (pending.NodeId != nodeId)
-                {
-                    throw new InvalidOperationException(
-                        "FileOrderItemManager: order " + pending.NodeId + " still has unflushed changes on this thread " +
-                        "while a mutation for order " + nodeId + " was requested. Chained doReindex=false calls must " +
-                        "all target the same order.");
-                }
-                return pending.Item;
-            }
-
-            // Lock first, then read: whoever held the order may have saved it while we waited, and
-            // a copy read before the wait would overwrite that change when we flush.
-            AcquireLock(nodeId);
-            OrderItemModel item;
-            try
-            {
-                item = LoadOrderFromDisk(nodeId);
-            }
-            catch
-            {
-                ReleaseLock(nodeId);
-                throw;
-            }
-            if (item == null)
-            {
-                ReleaseLock(nodeId);
-                return null;
-            }
-
-            _threadIdToPendingOrder[threadId] = new PendingOrder { NodeId = nodeId, Item = item, IsNew = false };
-            return item;
-        }
-
+        // A read during a chain sees the chain's own unsaved changes, as it did when the batch was
+        // a loaded copy: the recorded changes are replayed on a fresh copy that is never saved.
         private OrderItemModel LoadForRead(int nodeId)
         {
-            var threadId = Thread.CurrentThread.ManagedThreadId;
-            if (_threadIdToPendingOrder.TryGetValue(threadId, out var pending) && pending.NodeId == nodeId)
-            {
-                return pending.Item;
-            }
+            var pending = OrderChanges.Current.Get<PendingOrder>(this, nodeId);
+            if (pending?.NewOrder != null)
+                return pending.NewOrder;
 
-            return LoadOrderFromDisk(nodeId);
+            var item = LoadOrderFromDisk(nodeId);
+            if (item != null && pending != null)
+            {
+                foreach (var change in pending.Changes)
+                    change(item);
+            }
+            return item;
         }
 
         private void Mutate(int nodeId, string notFoundContext, Action<OrderItemModel> mutate, bool doReindex, bool doSignal)
         {
-            var threadId = Thread.CurrentThread.ManagedThreadId;
-            try
-            {
-                var orderItem = LoadForMutation(nodeId, threadId);
-                if (orderItem == null)
-                    throw new OrderItemNotFoundException("Failed to find order item when trying to " + notFoundContext + ".");
-
-                mutate(orderItem);
-                Flush(threadId, doReindex, doSignal);
-            }
-            catch
-            {
-                DiscardPending(threadId);
-                throw;
-            }
+            MutateConditional(nodeId, notFoundContext, orderItem => { mutate(orderItem); return true; }, doReindex, doSignal);
         }
 
-        // For the two methods (ResetAllAnonymizationFlags, SetIsAnonymized) whose EF version only
-        // saved when the flag actually flipped - mutate returns false to mean "nothing to persist".
+        // mutateIfChanged returns false to mean "nothing to persist" (ResetAllAnonymizationFlags,
+        // SetIsAnonymized - their EF versions only saved when the flag actually flipped).
         private void MutateConditional(int nodeId, string notFoundContext, Func<OrderItemModel, bool> mutateIfChanged, bool doReindex, bool doSignal)
         {
-            var threadId = Thread.CurrentThread.ManagedThreadId;
+            var batch = OrderChanges.Current;
+            var pending = batch.Get<PendingOrder>(this, nodeId);
             try
             {
-                var orderItem = LoadForMutation(nodeId, threadId);
-                if (orderItem == null)
-                    throw new OrderItemNotFoundException("Failed to find order item when trying to " + notFoundContext + ".");
+                if (pending == null)
+                {
+                    // Fail at the call, as before, rather than at the later call that saves.
+                    if (!File.Exists(OrderFilePath(nodeId)))
+                        throw new OrderItemNotFoundException("Failed to find order item when trying to " + notFoundContext + ".");
 
-                var changed = mutateIfChanged(orderItem);
-                if (changed)
-                {
-                    Flush(threadId, doReindex, doSignal);
+                    pending = new PendingOrder();
+                    batch.Set(this, nodeId, pending);
                 }
-                else if (doReindex)
-                {
-                    // Nothing to save, but this call was meant to finalize - release the slot,
-                    // matching the EF version disposing its (in this case entirely clean) DbContext.
-                    DiscardPending(threadId);
-                }
+
+                if (pending.NewOrder != null)
+                    mutateIfChanged(pending.NewOrder);
+                else
+                    pending.Changes.Add(mutateIfChanged);
+
+                if (doReindex)
+                    Save(batch, nodeId, pending, doSignal);
             }
             catch
             {
-                DiscardPending(threadId);
+                batch.Remove(this, nodeId);
                 throw;
             }
         }
 
         private int PersistNewOrder(OrderItemModel newOrderItem, string orderId, bool doReindex, bool doSignal)
         {
-            var threadId = Thread.CurrentThread.ManagedThreadId;
+            var nodeId = _nodeIdGenerator.Next();
+            newOrderItem.NodeId = nodeId;
+            if (orderId != null)
+            {
+                newOrderItem.OrderId = orderId.Substring(0, 13) + "-" + nodeId.ToString();
+            }
+            newOrderItem.CreateDate = DateTime.Now;
+            newOrderItem.UpdateDate = DateTime.Now;
+
+            var batch = OrderChanges.Current;
+            var pending = new PendingOrder { NewOrder = newOrderItem };
+            batch.Set(this, nodeId, pending);
             try
             {
-                var nodeId = _nodeIdGenerator.Next();
-                newOrderItem.NodeId = nodeId;
-                if (orderId != null)
-                {
-                    newOrderItem.OrderId = orderId.Substring(0, 13) + "-" + nodeId.ToString();
-                }
-                newOrderItem.CreateDate = DateTime.Now;
-                newOrderItem.UpdateDate = DateTime.Now;
-
-                AcquireLock(nodeId);
-                _threadIdToPendingOrder[threadId] = new PendingOrder { NodeId = nodeId, Item = newOrderItem, IsNew = true };
-
-                Flush(threadId, doReindex, doSignal);
-
-                return nodeId;
+                if (doReindex)
+                    Save(batch, nodeId, pending, doSignal);
             }
             catch
             {
-                DiscardPending(threadId);
+                batch.Remove(this, nodeId);
                 throw;
             }
+
+            return nodeId;
         }
 
-        private void Flush(int threadId, bool doReindex, bool doSignal)
+        private void Save(OrderChanges.Batch batch, int nodeId, PendingOrder pending, bool doSignal)
         {
-            if (!doReindex)
-                return; // stays buffered in _threadIdToPendingOrder for a later call to flush
+            OrderItemModel item;
+            var isNew = pending.NewOrder != null;
 
-            if (!_threadIdToPendingOrder.TryGetValue(threadId, out var pending))
-                return;
-
-            if (!pending.IsNew)
+            AcquireLock(nodeId);
+            try
             {
-                // As OrderItemsDbContext.SaveChanges did for every modified order. AnonymizeOldOrderItems
-                // selects on updateDate, so this must follow the last change, not the creation.
-                pending.Item.UpdateDate = DateTime.Now;
-            }
-
-            FillOutStuff(pending.Item);
-            SaveOrderToDisk(pending.Item);
-
-            if (pending.IsNew)
-            {
-                _orderItemSearcher.Added(pending.Item);
-                if (!string.IsNullOrEmpty(pending.Item.OrderId))
+                if (isNew)
                 {
-                    _orderIdIndex.Register(pending.Item.OrderId, pending.Item.NodeId);
+                    item = pending.NewOrder;
+                }
+                else
+                {
+                    item = LoadOrderFromDisk(nodeId);
+                    if (item == null)
+                        throw new OrderItemNotFoundException("Order item " + nodeId + " disappeared before its changes could be saved.");
+
+                    var changed = false;
+                    foreach (var change in pending.Changes)
+                    {
+                        if (change(item))
+                            changed = true;
+                    }
+                    if (!changed)
+                        return;
+
+                    // As OrderItemsDbContext.SaveChanges did for every modified order. AnonymizeOldOrderItems
+                    // selects on updateDate, so this must follow the last change, not the creation.
+                    item.UpdateDate = DateTime.Now;
+                }
+
+                FillOutStuff(item);
+                SaveOrderToDisk(item);
+
+                if (isNew)
+                {
+                    // Before indexing: the file is saved, so the OrderId must resolve even if the
+                    // index update below fails.
+                    if (!string.IsNullOrEmpty(item.OrderId))
+                    {
+                        _orderIdIndex.Register(item.OrderId, item.NodeId);
+                    }
+                    _orderItemSearcher.Added(item);
+                }
+                else
+                {
+                    _orderItemSearcher.Modified(item);
                 }
             }
-            else
+            finally
             {
-                _orderItemSearcher.Modified(pending.Item);
+                batch.Remove(this, nodeId);
+                ReleaseLock(nodeId);
             }
-
-            _threadIdToPendingOrder.Remove(threadId);
-            ReleaseLock(pending.NodeId);
 
             if (doSignal)
             {
-                _notifier.ReportNewOrderItemUpdate(pending.Item);
+                _notifier.ReportNewOrderItemUpdate(item);
             }
         }
 
-        private void DiscardPending(int threadId)
-        {
-            if (_threadIdToPendingOrder.TryGetValue(threadId, out var pending))
-            {
-                _threadIdToPendingOrder.Remove(threadId);
-                ReleaseLock(pending.NodeId);
-            }
-        }
-
-        // SemaphoreSlim rather than `lock`/Monitor: Enter and Exit for one order's read-modify-write
-        // cycle can happen on different calls (though always the same thread in this codebase -
-        // synchronous, single-instance), and Monitor requires the *same* call frame to release what
-        // it acquired.
+        // Held only inside Save. SemaphoreSlim rather than `lock` so a wait never pins anything
+        // to the thread; one per NodeId, never removed (a few bytes per order touched since start).
         private void AcquireLock(int nodeId) => _orderLocks.GetOrAdd(nodeId, _ => new SemaphoreSlim(1, 1)).Wait();
         private void ReleaseLock(int nodeId)
         {

@@ -196,6 +196,10 @@ namespace Chalmers.ILL.Mail
                 // For each fetched mail to process
                 foreach (MailQueueModel item in list)
                 {
+                    // Each mail is its own unit of work: changes a failed mail left unsaved must not be
+                    // saved along with the next mail's changes to the same order.
+                    using var changeScope = OrderChanges.NewScope();
+
                     // New order received from someone
                     if (item.Type == MailQueueType.NEW)
                     {

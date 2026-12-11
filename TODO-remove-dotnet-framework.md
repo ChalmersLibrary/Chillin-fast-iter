@@ -1647,7 +1647,8 @@ EF6-på-`net10.0` behöver inte längre verifieras.
   `EntityFrameworkOrderItemManager` själv) innan omskrivningen påbörjades. `FileOrderItemManager`
   replikerar detta med en tråd-nyckad "pending order"-buffert (`_threadIdToPendingOrder`) istället
   för EF:s identity map — samma trådaffinitets-antagande som förut (fas 4: "noll async-actions",
-  så en request kör på en och samma tråd hela vägen).
+  så en request kör på en och samma tråd hela vägen). *(Ersatt 2026-12-11 av inspelade ändringar
+  per flöde, `OrderChanges` — se fas 10c.)*
 
   **Tre latenta fel hittade under genomläsningen, fixade som en del av omskrivningen** (inte
   bevarade avsiktligt trasiga för "byte-identisk" kompatibilitet — se motivering per punkt):
@@ -2793,7 +2794,7 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   Gjort 2026-12-11: `LoadForMutation` tar låset först och släpper det igen om ordern inte finns
   eller läsningen kastar. Testat med två trådar mot samma order
   (`ConcurrentChangeToTheSameOrder_WaitsAndKeepsTheOthersChanges`).
-- [ ] **Trådnycklad väntelista i singletonen** — `_threadIdToPendingOrder` är en vanlig `Dictionary`
+- [x] **Trådnycklad väntelista i singletonen** — `_threadIdToPendingOrder` är en vanlig `Dictionary`
   som alla requests skriver i samtidigt, och om kod *utanför* managern kastar mitt i en
   `doReindex=false`-kedja (t.ex. `Convert.ToDateTime` i `OrderItemMailSurfaceController.SendMail`,
   `CreateMediaItem` i mailhämtningen) släpps orderns lås aldrig — senare ändringar av ordern hänger för
@@ -2801,6 +2802,16 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   `PersistNewOrder`/`MakeDuplicate` skriver dessutom över en befintlig post utan kontroll. Ersätt med
   en explicit unit-of-work (`using var batch = …`) eller städa minst bort posten i slutet av varje
   request. Större ingrepp — egen commit.
+  Gjort 2026-12-11: anrop med `doReindex=false` *spelar bara in* ändringen (`OrderChanges`, en
+  `AsyncLocal`-batch per request — middleware i `Program.cs` — och per mail i mailloopen, bunden till
+  tråden inom flödet). Det sparande anropet tar orderns lås, läser ordern färskt, spelar upp
+  ändringarna, sparar och släpper. Låset hålls alltså aldrig mellan anrop: en övergiven kedja låser
+  ingenting och försvinner med sitt flöde, och samtidiga skrivare bygger alltid på varandras
+  sparningar. Kedjor mot olika ordrar i samma flöde är nu tillåtna och sparas var för sig (förr
+  `InvalidOperationException`). En kedja som slutar i en villkorad ändring utan effekt
+  (`ResetAllAnonymizationFlags`) sparar nu de tidigare ändringarna i stället för att kasta dem.
+  Tester i `FileOrderItemManagerTest` (övergiven kedja, 8 trådar mot samma order, 8 mot olika,
+  isolering mellan flöden); hela e2e-sviten (88) grön.
 - [ ] **Ett "#new"-mail utan orderblock stoppar all mailinläsning** —
   `FolioPatronDataProvider.cs:47` gör `pnr.Length` utan null-kontroll; undantaget blir
   `SourcePollingException` och hela hämtningen avbryts vid varje körning så länge mailet ligger kvar.
@@ -2849,11 +2860,14 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   hela läs–ändra–skriv. Lägg till `Update(Func<…>)` under låset och kasta vid läsfel.
 - [ ] **Indexfel efter sparad fil** — `FileOrderItemManager.cs:1156-1164`: kastar `Added` registreras
   aldrig OrderId, och mailhämtningen skapar ordern igen. Registrera först; indexering best-effort.
+  *Delvis 2026-12-11: OrderId registreras nu före indexeringen (`Save`). Kvar: att indexfel inte ska
+  ge en dubblett från mailhämtningen.*
 - [ ] **Synken av indexkopian jämför bara namn och längd** — `LuceneOrderItemSearcher.cs:415-420`;
   efter en ombyggnad kan kopian blanda filer från två index. Töm kopian när `Restore` returnerat false.
 - [ ] **Underhållets `Rebuild` håller skrivlåset under hela läsningen** — `LuceneOrderItemSearcher.cs:318-335`.
 - [ ] **Mediarensning kan lämna döda bilagelänkar** — `MaintenanceSurfaceController.cs:81-86`.
-- [ ] **Delad `System.Random` från flera trådar** — `FileOrderItemManager.cs:44`; använd `Random.Shared`.
+- [x] **Delad `System.Random` från flera trådar** — `FileOrderItemManager.cs:44`; använd `Random.Shared`.
+  Gjort 2026-12-11 i samma commit som väntelistan.
 - [ ] **Migreringens antalskontroll kan inte slå fel** — `MigrationRunner.cs:70,86`; räkna filerna på
   disk och log-/bilageantal ur dem.
 

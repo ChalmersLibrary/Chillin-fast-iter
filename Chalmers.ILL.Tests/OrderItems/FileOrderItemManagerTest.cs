@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Chalmers.ILL.Configuration;
 using Chalmers.ILL.Models;
 using Chalmers.ILL.Models.Mail;
@@ -132,27 +133,135 @@ namespace Chalmers.ILL.Tests.OrderItems
             Assert.IsTrue(manager.GetOrderItem(nodeId).UpdateDate > created);
         }
 
-        // A request holding an order through a doReindex=false chain (e.g. SendMail) and the mail
-        // ingest changing the same order at the same moment. The second writer must wait for the
-        // first and then build on its result - not on a copy read from disk before the wait.
+        // A request in the middle of a doReindex=false chain (e.g. SendMail) and the mail ingest
+        // changing the same order at the same moment. Neither may lose the other's change, and the
+        // ingest must not have to wait for the request to finish its chain.
         [TestMethod]
-        public void ConcurrentChangeToTheSameOrder_WaitsAndKeepsTheOthersChanges()
+        public void ConcurrentChangeToTheSameOrder_KeepsBothChanges()
         {
             var manager = CreateManager();
             var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
 
-            manager.SetReference(nodeId, "från A", "evt-a", false, false); // A now holds the order
+            manager.SetReference(nodeId, "från A", "evt-a", false, false); // A is mid-chain
 
-            var other = new System.Threading.Thread(() => manager.AddLogItem(nodeId, "LOG", "från B", "evt-b"));
+            var other = new Thread(() => manager.AddLogItem(nodeId, "LOG", "från B", "evt-b"));
             other.Start();
-            Assert.IsFalse(other.Join(300), "B should wait for A's lock on the order");
+            Assert.IsTrue(other.Join(5000), "B had to wait for A's unfinished chain");
 
-            manager.AddLogItem(nodeId, "LOG", "från A", "evt-a"); // A flushes and releases
-            Assert.IsTrue(other.Join(5000), "B never got the order after A released it");
+            manager.AddLogItem(nodeId, "LOG", "från A", "evt-a"); // A saves
 
             var saved = manager.GetOrderItem(nodeId);
-            Assert.AreEqual("från A", saved.Reference, "B overwrote A's change with a stale copy");
-            CollectionAssert.IsSubsetOf(new[] { "från A", "från B" }, saved.LogItemsList.Select(l => l.Message).ToList());
+            Assert.AreEqual("från A", saved.Reference);
+            CollectionAssert.IsSubsetOf(new[] { "från A", "från B" }, saved.LogItemsList.Select(l => l.Message).ToList(),
+                "one writer overwrote the other with a stale copy");
+        }
+
+        [TestMethod]
+        public void ManyWritersToTheSameOrder_LoseNothing()
+        {
+            var manager = CreateManager();
+            var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
+
+            var threads = Enumerable.Range(0, 8).Select(t => new Thread(() =>
+            {
+                for (var i = 0; i < 10; i++)
+                {
+                    manager.SetFollowUpDateWithoutLogging(nodeId, DateTime.Now, false, false);
+                    manager.AddLogItem(nodeId, "LOG", "t" + t + "-" + i, "evt");
+                }
+            })).ToList();
+            threads.ForEach(t => t.Start());
+            threads.ForEach(t => Assert.IsTrue(t.Join(30000)));
+
+            Assert.AreEqual(80, manager.GetOrderItem(nodeId).LogItemsList.Count(l => l.Type == "LOG"));
+        }
+
+        [TestMethod]
+        public void ManyWritersToDifferentOrders_AllSaved()
+        {
+            var manager = CreateManager();
+            var nodeIds = Enumerable.Range(0, 8).Select(_ => manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem())).ToList();
+            var errors = new System.Collections.Concurrent.ConcurrentBag<Exception>();
+
+            var threads = nodeIds.Select(nodeId => new Thread(() =>
+            {
+                try
+                {
+                    for (var i = 0; i < 20; i++)
+                    {
+                        manager.SetReference(nodeId, "ref " + i, "evt", false, false);
+                        manager.AddLogItem(nodeId, "LOG", "rad " + i, "evt");
+                    }
+                }
+                catch (Exception e) { errors.Add(e); }
+            })).ToList();
+            threads.ForEach(t => t.Start());
+            threads.ForEach(t => Assert.IsTrue(t.Join(30000)));
+
+            Assert.AreEqual(0, errors.Count, string.Join("\n", errors));
+            foreach (var nodeId in nodeIds)
+            {
+                var saved = manager.GetOrderItem(nodeId);
+                Assert.AreEqual("ref 19", saved.Reference);
+                Assert.AreEqual(20, saved.LogItemsList.Count(l => l.Type == "LOG"));
+            }
+        }
+
+        // The caller throws between two calls of a chain - e.g. an invalid date in SendMail after
+        // AddLogItem(false, false). The order must not stay locked, and the abandoned change must
+        // not be saved by whoever comes next.
+        [TestMethod]
+        public void AbandonedChain_LocksNothingAndIsDroppedWithItsScope()
+        {
+            var manager = CreateManager();
+            var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
+
+            using (OrderChanges.NewScope())
+            {
+                manager.SetReference(nodeId, "övergiven", "evt-1", false, false);
+                // ...and the caller throws here, never reaching the call that saves.
+            }
+
+            var other = new Thread(() => manager.AddLogItem(nodeId, "LOG", "nästa", "evt-2"));
+            other.Start();
+            Assert.IsTrue(other.Join(5000), "the abandoned chain left the order locked");
+
+            manager.AddLogItem(nodeId, "LOG", "samma flöde", "evt-3");
+            var saved = manager.GetOrderItem(nodeId);
+            Assert.AreNotEqual("övergiven", saved.Reference, "an abandoned change was saved by a later call");
+        }
+
+        [TestMethod]
+        public void UnsavedChanges_AreNotVisibleToAnotherFlow_ButAreToTheirOwn()
+        {
+            var manager = CreateManager();
+            var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
+
+            manager.SetReference(nodeId, "osparad", "evt-1", false, false);
+
+            Assert.AreEqual("osparad", manager.GetOrderItem(nodeId).Reference, "a chain must see its own changes");
+            var seenElsewhere = System.Threading.Tasks.Task.Run(() =>
+            {
+                using (OrderChanges.NewScope())
+                {
+                    return manager.GetOrderItem(nodeId).Reference;
+                }
+            }).Result;
+            Assert.AreNotEqual("osparad", seenElsewhere);
+        }
+
+        // The EF version discarded the whole batch when a conditional change found nothing to do
+        // as the final call - silently dropping the chain's earlier changes.
+        [TestMethod]
+        public void ChainEndingInAConditionalNoOp_StillSavesTheEarlierChanges()
+        {
+            var manager = CreateManager();
+            var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
+
+            manager.SetReference(nodeId, "sparas", "evt-1", false, false);
+            manager.ResetAllAnonymizationFlags(nodeId, "evt-1"); // nothing to reset
+
+            Assert.AreEqual("sparas", manager.GetOrderItem(nodeId).Reference);
         }
 
         [TestMethod]
@@ -163,7 +272,7 @@ namespace Chalmers.ILL.Tests.OrderItems
             Assert.ThrowsException<OrderItemNotFoundException>(() => manager.SetReference(999999, "x", "evt-1"));
             var nodeId = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
 
-            var other = new System.Threading.Thread(() => { try { manager.SetReference(999999, "x", "evt-2"); } catch (OrderItemNotFoundException) { } });
+            var other = new Thread(() => { try { manager.SetReference(999999, "x", "evt-2"); } catch (OrderItemNotFoundException) { } });
             other.Start();
             Assert.IsTrue(other.Join(5000), "a lookup of a missing order left its lock taken");
             manager.SetReference(nodeId, "fungerar", "evt-3");
@@ -238,16 +347,26 @@ namespace Chalmers.ILL.Tests.OrderItems
         }
 
         [TestMethod]
-        public void MutatingADifferentOrderWhileOneIsPendingOnTheSameThread_Throws()
+        public void ChainsOnTwoOrdersInOneFlow_AreSavedIndependently()
         {
             var manager = CreateManager();
             var nodeIdA = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
             var nodeIdB = manager.CreateOrderItemInDbFromOrderItemModel(NewOrderItem());
 
-            manager.AddLogItem(nodeIdA, "LOG", "still pending", "event-1", false, false);
+            manager.AddLogItem(nodeIdA, "LOG", "A väntar", "event-1", false, false);
+            manager.AddLogItem(nodeIdB, "LOG", "B sparas", "event-1");
 
-            Assert.ThrowsException<InvalidOperationException>(() =>
-                manager.AddLogItem(nodeIdB, "LOG", "different order", "event-1", false, false));
+            Assert.IsTrue(manager.GetOrderItem(nodeIdB).LogItemsList.Any(l => l.Message == "B sparas"));
+            using (OrderChanges.NewScope())
+            {
+                Assert.IsFalse(manager.GetOrderItem(nodeIdA).LogItemsList.Any(l => l.Message == "A väntar"), "saving B also saved A");
+            }
+
+            manager.AddLogItem(nodeIdA, "LOG", "A sparas", "event-1");
+            using (OrderChanges.NewScope())
+            {
+                CollectionAssert.IsSubsetOf(new[] { "A väntar", "A sparas" }, manager.GetOrderItem(nodeIdA).LogItemsList.Select(l => l.Message).ToList());
+            }
         }
 
         [TestMethod]
