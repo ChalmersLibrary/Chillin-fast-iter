@@ -2920,8 +2920,10 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
   `MaintenanceSurfaceControllerTest`/`FileMediaItemManagerTest`.
 - [x] **Delad `System.Random` från flera trådar** — `FileOrderItemManager.cs:44`; använd `Random.Shared`.
   Gjort 2026-12-11 i samma commit som väntelistan.
-- [ ] **Migreringens antalskontroll kan inte slå fel** — `MigrationRunner.cs:70,86`; räkna filerna på
+- [x] **Migreringens antalskontroll kan inte slå fel** — `MigrationRunner.cs:70,86`; räkna filerna på
   disk och log-/bilageantal ur dem.
+  Gjort 2026-12-11: `VerifyCounts` räknar orderfilerna på disk (`OrderFileWriter.WrittenNodeIds`) och
+  log-/bilageantal ur dem tillbakalästa; rapporten visar källa / filer. `MigrationRunnerTest`.
 
 ### Säkerhet och behörighet
 

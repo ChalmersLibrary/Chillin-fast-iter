@@ -79,8 +79,8 @@ namespace Chalmers.ILL.Migration
             Console.WriteLine("=== Migreringsrapport ===");
             Console.WriteLine($"Lästa ordrar (källa):        {result.SourceOrderCount}");
             Console.WriteLine($"Skrivna filer:               {result.WrittenFileCount}");
-            Console.WriteLine($"Loggposter (källa):          {result.SourceLogItemCount}");
-            Console.WriteLine($"Bilagor (källa):             {result.SourceAttachmentCount}");
+            Console.WriteLine($"Loggposter (källa / filer):  {result.SourceLogItemCount} / {result.WrittenLogItemCount}");
+            Console.WriteLine($"Bilagor (källa / filer):     {result.SourceAttachmentCount} / {result.WrittenAttachmentCount}");
             Console.WriteLine($"Högsta NodeId:               {result.MaxNodeId}");
             Console.WriteLine($"Stickprovskontrollerade:     {string.Join(", ", result.SpotCheckedNodeIds)}");
             if (result.SearchIndexDocCount.HasValue)

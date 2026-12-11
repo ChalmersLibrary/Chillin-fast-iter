@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Chalmers.ILL.Models;
 using Newtonsoft.Json;
 
@@ -45,6 +46,19 @@ namespace Chalmers.ILL.Migration
             Directory.CreateDirectory(_ordersDirectory);
             var path = Path.Combine(_ordersDirectory, "next-node-id.txt");
             AtomicWrite(path, nextNodeId.ToString());
+        }
+
+        // NodeIds of the order files actually on disk (orders/{bucket}/{NodeId}.json).
+        public List<int> WrittenNodeIds()
+        {
+            if (!Directory.Exists(_ordersDirectory))
+                return new List<int>();
+            return Directory.GetDirectories(_ordersDirectory)
+                .SelectMany(d => Directory.GetFiles(d, "*.json"))
+                .Select(f => int.TryParse(Path.GetFileNameWithoutExtension(f), out var id) ? id : (int?)null)
+                .Where(id => id.HasValue)
+                .Select(id => id.Value)
+                .ToList();
         }
 
         public OrderItemModel ReadBack(int nodeId)

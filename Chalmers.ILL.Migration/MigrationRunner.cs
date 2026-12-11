@@ -12,7 +12,8 @@ namespace Chalmers.ILL.Migration
     // expect, then verifies itself the way the TODO entry requires - "jämför antal poster, och
     // stickprovsjämför fullständiga aggregat ... mellan databas och fil":
     //
-    //   1. Counts: rows read vs. files written, and total log items/attachments read vs. written.
+    //   1. Counts: rows read vs. order files on disk, and total log items/attachments read vs.
+    //      read back from those files.
     //   2. Spot check: for a random sample of the written orders, re-fetch that single order
     //      independently from the source (IOrderItemSource.ReadOne - a fresh query, not a reuse of
     //      ReadAll's in-memory grouping) and deep-compare it against the file that was written,
@@ -68,7 +69,6 @@ namespace Chalmers.ILL.Migration
                     result.MaxNodeId = order.NodeId;
             }
 
-            result.WrittenFileCount = writtenNodeIds.Count;
 
             _writer.WriteOrderIdIndex(orderIdToNodeId);
             _writer.WriteNodeIdCounter(result.MaxNodeId + 1);
@@ -82,12 +82,35 @@ namespace Chalmers.ILL.Migration
             return result;
         }
 
+        // Counted from what is on disk, read back - not from what was handed to the writer, which
+        // always equals what was read. Two orders with the same NodeId leave one file; an order
+        // that doesn't read back counts nothing.
         private void VerifyCounts(MigrationResult result)
         {
-            if (result.SourceOrderCount != result.WrittenFileCount)
+            var onDisk = _writer.WrittenNodeIds();
+            result.WrittenFileCount = onDisk.Count;
+            foreach (var nodeId in onDisk)
             {
-                result.Errors.Add($"Antal lästa ordrar ({result.SourceOrderCount}) skiljer sig från antal skrivna filer ({result.WrittenFileCount}).");
+                OrderItemModel written;
+                try
+                {
+                    written = _writer.ReadBack(nodeId);
+                }
+                catch (Exception e)
+                {
+                    result.Errors.Add($"NodeId {nodeId}: filen går inte att läsa tillbaka ({e.Message}).");
+                    continue;
+                }
+                result.WrittenLogItemCount += written?.LogItemsList?.Count ?? 0;
+                result.WrittenAttachmentCount += written?.AttachmentList?.Count ?? 0;
             }
+
+            if (result.SourceOrderCount != result.WrittenFileCount)
+                result.Errors.Add($"Antal lästa ordrar ({result.SourceOrderCount}) skiljer sig från antal orderfiler på disk ({result.WrittenFileCount}).");
+            if (result.SourceLogItemCount != result.WrittenLogItemCount)
+                result.Errors.Add($"Antal loggposter i källan ({result.SourceLogItemCount}) skiljer sig från antal i orderfilerna ({result.WrittenLogItemCount}).");
+            if (result.SourceAttachmentCount != result.WrittenAttachmentCount)
+                result.Errors.Add($"Antal bilagor i källan ({result.SourceAttachmentCount}) skiljer sig från antal i orderfilerna ({result.WrittenAttachmentCount}).");
         }
 
         private void VerifySample(List<int> writtenNodeIds, MigrationResult result)

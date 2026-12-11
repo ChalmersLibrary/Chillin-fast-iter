@@ -8,6 +8,8 @@ namespace Chalmers.ILL.Migration
         public int WrittenFileCount;
         public int SourceLogItemCount;
         public int SourceAttachmentCount;
+        public int WrittenLogItemCount;
+        public int WrittenAttachmentCount;
         public int MaxNodeId;
 
         public List<int> SpotCheckedNodeIds { get; } = new List<int>();

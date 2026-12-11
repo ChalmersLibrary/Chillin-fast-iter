@@ -109,7 +109,25 @@ namespace Chalmers.ILL.Tests.Migration
             Assert.AreEqual(3, result.WrittenFileCount);
             Assert.AreEqual(6, result.SourceLogItemCount);
             Assert.AreEqual(3, result.SourceAttachmentCount);
+            Assert.AreEqual(6, result.WrittenLogItemCount);
+            Assert.AreEqual(3, result.WrittenAttachmentCount);
             Assert.AreEqual(3, result.MaxNodeId);
+            Assert.IsTrue(result.Success);
+        }
+
+        // Two source rows with the same NodeId leave one file: the count must notice.
+        [TestMethod]
+        public void Run_TwoOrdersWithTheSameNodeId_FailsTheCountCheck()
+        {
+            var orders = new List<OrderItemModel> { MakeOrder(1, "o-1"), MakeOrder(2, "o-2"), MakeOrder(2, "o-2b") };
+            var runner = new MigrationRunner(new FakeOrderItemSource(orders), new OrderFileWriter(_ordersDirectory), sampleSize: 0);
+
+            var result = runner.Run();
+
+            Assert.AreEqual(3, result.SourceOrderCount);
+            Assert.AreEqual(2, result.WrittenFileCount);
+            Assert.IsFalse(result.Success);
+            Assert.IsTrue(result.Errors.Any(e => e.Contains("orderfiler på disk")), string.Join("; ", result.Errors));
         }
 
         [TestMethod]
