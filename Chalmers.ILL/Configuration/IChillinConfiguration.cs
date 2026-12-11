@@ -71,13 +71,6 @@ namespace Chalmers.ILL.Configuration
         string ItemPermanentLoanTypeId { get; }
         string ItemPermanentLoanTypeIdInHouse { get; }
 
-        // Patron cache (Solr - see the dead-code note on SierraCache/SolrLibcdksAffiliationDataProvider
-        // in TODO-remove-dotnet-framework.md, fas 6: neither is wired up in Bootstrapper today)
-        string PatronCacheSolrQueryUrl { get; }
-        string PatronAffiliationSolrQueryUrl { get; }
-        string PatronCacheSolrBasicAuthUsername { get; }
-        string PatronCacheSolrBasicAuthPassword { get; }
-
         // LibPSearch (PDB) - the active patron/affiliation data source
         string LibPSearchUrl { get; }
         string LibPSearchApiKey { get; }

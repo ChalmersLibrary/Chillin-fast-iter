@@ -18,7 +18,7 @@ namespace Chalmers.ILL.Tests.Patron
         [DataRow("", "")]
         public void MissingCardNumberAndPersonnummer_IsNotFound_NotAnError(string barcode, string pnr)
         {
-            var provider = new FolioPatronDataProvider(null, null, new UnreachableFolio());
+            var provider = new FolioPatronDataProvider(null, null, new UnreachableFolio(), new System.Net.Http.HttpClient());
 
             var result = provider.GetPatronInfoFromLibraryCardNumberOrPersonnummer(barcode, pnr);
 
@@ -32,7 +32,7 @@ namespace Chalmers.ILL.Tests.Patron
         public void GetPatrons_SearchText_IsOneEscapedValueInTheQuery()
         {
             using var server = new LocalHttpServer(_ => new LocalHttpServer.Response { Body = "{\"users\":[]}" });
-            var provider = new FolioPatronDataProvider(null, null, new FolioAt(server.BaseAddress));
+            var provider = new FolioPatronDataProvider(null, null, new FolioAt(server.BaseAddress), new System.Net.Http.HttpClient());
 
             provider.GetPatrons("an\"na*");
 

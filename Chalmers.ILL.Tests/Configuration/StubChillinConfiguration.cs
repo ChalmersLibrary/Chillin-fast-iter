@@ -48,10 +48,6 @@ namespace Chalmers.ILL.Tests.Configuration
         public string ItemPermanentLoanTypeId { get; set; }
         public string ItemPermanentLoanTypeIdInHouse { get; set; }
 
-        public string PatronCacheSolrQueryUrl { get; set; }
-        public string PatronAffiliationSolrQueryUrl { get; set; }
-        public string PatronCacheSolrBasicAuthUsername { get; set; }
-        public string PatronCacheSolrBasicAuthPassword { get; set; }
 
         public string LibPSearchUrl { get; set; }
         public string LibPSearchApiKey { get; set; }

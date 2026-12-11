@@ -18,8 +18,11 @@ namespace Chalmers.ILL.Patron
         private IAffiliationDataProvider _affiliationDataProvider;
         private IFolioConnection _folioConnection;
 
-        public FolioPatronDataProvider(ITemplateService templateService, IAffiliationDataProvider affiliationDataProvider, IFolioConnection folioConnection)
+        private readonly System.Net.Http.HttpClient _httpClient;
+
+        public FolioPatronDataProvider(ITemplateService templateService, IAffiliationDataProvider affiliationDataProvider, IFolioConnection folioConnection, System.Net.Http.HttpClient httpClient)
         {
+            _httpClient = httpClient;
             _templateService = templateService;
             _affiliationDataProvider = affiliationDataProvider;
             _folioConnection = folioConnection;
@@ -140,124 +143,8 @@ namespace Chalmers.ILL.Patron
             return sb.ToString();
         }
 
-        private dynamic GetDataFromFolioWithRetries(string path)
-        {
-            dynamic res = null;
-            var retry = true;
-            var retryCount = 1;
-            while (retry)
-            {
-                try
-                {
-                    res = GetDataFromFolio(path);
-                    retry = false;
-                }
-                catch (InvalidTokenException)
-                {
-                    _folioConnection.ClearToken(); // Force set token on retry
-                    retry = retryCount > 0;
-
-                    if (!retry)
-                    {
-                        // We throw for good measure if it is not retry time
-                        throw;
-                    }
-                }
-                catch (WebException e)
-                {
-                    var httpWebResponse = e.Response as HttpWebResponse;
-                    if (httpWebResponse != null && httpWebResponse.StatusCode == HttpStatusCode.Unauthorized)
-                    {
-                        _folioConnection.ClearToken(); // Force set token on retry
-                        retry = retryCount > 0;
-                    }
-                    else if (e.Status == WebExceptionStatus.SecureChannelFailure)
-                    {
-                        retry = retryCount > 0;
-                    }
-                    else
-                    {
-                        throw;
-                    }
-
-                    if (!retry)
-                    {
-                        // We throw for good measure if it is not retry time
-                        throw;
-                    }
-                }
-                retryCount -= 1;
-            }
-            return res;
-        }
-
-        private dynamic GetDataFromFolio(string pathAndQuery)
-        {
-            dynamic res = null;
-
-            if (_folioConnection.NeedNewToken())
-            {
-                _folioConnection.SetToken();
-            }
-
-            HttpWebRequest request = (HttpWebRequest)HttpWebRequest.Create(_folioConnection.GetFolioApiBaseAddress() + pathAndQuery);
-
-            request.Accept = "application/json";
-            request.ContentType = "application/json";
-            request.Headers["x-okapi-tenant"] = _folioConnection.GetTenant();
-            request.Headers["x-okapi-token"] = _folioConnection.GetToken();
-
-            try
-            {
-                using (WebResponse response = request.GetResponse())
-                {
-                    HttpWebResponse httpResponse = (HttpWebResponse)response;
-
-                    using (Stream outputStream = httpResponse.GetResponseStream())
-                    using (var sr = new StreamReader(outputStream))
-                    {
-                        var resultString = sr.ReadToEnd();
-
-                        if (resultString.ToLower().Contains("invalid token"))
-                        {
-                            throw new InvalidTokenException();
-                        }
-
-                        res = JsonConvert.DeserializeObject<dynamic>(resultString);
-                    }
-                }
-            }
-            catch (WebException e)
-            {
-                using (WebResponse response = e.Response)
-                {
-                    if(response == null)
-                    {
-                        throw new InvalidTokenException();
-                    }
-
-                    HttpWebResponse httpResponse = (HttpWebResponse)response;
-
-                    using (Stream outputStream = httpResponse.GetResponseStream())
-                    using (var sr = new StreamReader(outputStream))
-                    {
-                        var resultString = sr.ReadToEnd();
-
-                        if (resultString.ToLower().Contains("invalid token"))
-                        {
-                            throw new InvalidTokenException();
-                        }
-                        else
-                        {
-                            _log.Error("WebException on Folio request but no \"invalid token\" in response body.", e);
-                            throw e;
-                        }
-                    }
-                }
-            }
-
-            return res;
-        }
+        private dynamic GetDataFromFolioWithRetries(string path) =>
+            JsonConvert.DeserializeObject<dynamic>(FolioHttp.Send(_httpClient, _folioConnection, new FolioRequest(path)));
 
         private void FillInSierraModelFromFolioData(dynamic recordData, dynamic mblockData, dynamic ablockData, /* out */ SierraModel result, bool skipAffiliation = false)
         {

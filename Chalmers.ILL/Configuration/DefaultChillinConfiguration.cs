@@ -89,10 +89,6 @@ namespace Chalmers.ILL.Configuration
         public string ItemPermanentLoanTypeId => Get(nameof(ItemPermanentLoanTypeId));
         public string ItemPermanentLoanTypeIdInHouse => Get(nameof(ItemPermanentLoanTypeIdInHouse));
 
-        public string PatronCacheSolrQueryUrl => Get(nameof(PatronCacheSolrQueryUrl));
-        public string PatronAffiliationSolrQueryUrl => Get(nameof(PatronAffiliationSolrQueryUrl));
-        public string PatronCacheSolrBasicAuthUsername => Get(nameof(PatronCacheSolrBasicAuthUsername));
-        public string PatronCacheSolrBasicAuthPassword => Get(nameof(PatronCacheSolrBasicAuthPassword));
 
         public string LibPSearchUrl => Get(nameof(LibPSearchUrl));
         public string LibPSearchApiKey => Get(nameof(LibPSearchApiKey));

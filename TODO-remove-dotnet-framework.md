@@ -2885,10 +2885,18 @@ Punkter märkta ❓ kräver ett beslut av användaren innan de görs; 🖐️ so
 - [x] **Vidarebefordran byggs som JSON med strängar** — `MicrosoftGraphMailWebApi.cs:129`; `"` i
   avsändarnamnet ger 400 och mailet fastnar. Använd `JsonConvert.SerializeObject`.
   Gjort 2026-12-11.
-- [ ] **HTTP-klienter och token** — singleton-`HttpClient` utan `PooledConnectionLifetime`
+- [x] **HTTP-klienter och token** — singleton-`HttpClient` utan `PooledConnectionLifetime`
   (`Bootstrapper.cs:45`), MSAL-appen byggs om vid varje anrop (tokencachen används aldrig),
   `FolioConnection.SetToken` utan lås, oescapade frågor i `PdbPersonDataProvider.cs:51,65` och i
   FOLIO-frågan i `FolioPatronDataProvider.GetPatrons`. 8 `WebRequest.Create` (SYSLIB0014) kvar.
+  Gjort 2026-12-11: `PooledConnectionLifetime` 5 min; MSAL-appen delad per process (IMailWebApi är
+  transient); `FolioConnection` på HttpClient med serialiserad förnyelse och JSON-serialiserad
+  inloggning; escaping i PDB-uppslaget och FOLIO-sökningen (`CqlLiteral`). FOLIO-anropen går via
+  `FolioHttp.Send` (gemensam token-/omförsökslogik, `FolioRequestException` med status). Döda
+  `SierraCache`/`SolrLibcdksAffiliationDataProvider` och deras Solr-konfiguration borttagna. Kvar av
+  `WebRequest.Create`: `ImportDocumentSurfaceController`, som görs under säkerhetspunkten om den.
+  Tester mot en riktig lokal HTTP-server (`LocalHttpServer`). Ej körbart i isolerat läge — verifiera
+  mot FOLIO/Graph/PDB i fas 11.
 
 ### Lagring
 

@@ -49,7 +49,6 @@ namespace Chalmers.ILL.Isolated
             ("MicrosoftGraphClientSecret", c => c.MicrosoftGraphClientSecret),
             ("ChalmersIllExchangePassword", c => c.ChalmersIllExchangePassword),
             ("FolioPassword", c => c.FolioPassword),
-            ("PatronCacheSolrBasicAuthPassword", c => c.PatronCacheSolrBasicAuthPassword),
             ("LibPSearchApiKey", c => c.LibPSearchApiKey),
         };
 
