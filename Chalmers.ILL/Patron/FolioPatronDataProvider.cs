@@ -105,8 +105,9 @@ namespace Chalmers.ILL.Patron
         {
             var res = new List<SierraModel>();
 
-            query = "(personal.email=\"" + query + "*\" or barcode=\"" + query + "*\" or username=\"" + query + "*\" or personal.firstName=\"" + query + 
-                "*\" or personal.lastName=\"" + query + "*\")";
+            var value = CqlLiteral(query);
+            query = "(personal.email=\"" + value + "*\" or barcode=\"" + value + "*\" or username=\"" + value + "*\" or personal.firstName=\"" + value +
+                "*\" or personal.lastName=\"" + value + "*\")";
 
             var json = GetDataFromFolioWithRetries("/users?query=" + Uri.EscapeDataString(query));
 
@@ -124,6 +125,20 @@ namespace Chalmers.ILL.Patron
         }
 
         #region Private methods
+
+        // The text as a literal inside a quoted CQL term: backslash, quote and the masking
+        // characters (* ? ^) are escaped, so only the wildcard added by the caller is one.
+        private static string CqlLiteral(string text)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var c in text ?? "")
+            {
+                if (c == '\\' || c == '"' || c == '*' || c == '?' || c == '^')
+                    sb.Append('\\');
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
 
         private dynamic GetDataFromFolioWithRetries(string path)
         {

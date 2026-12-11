@@ -48,7 +48,7 @@ namespace Chalmers.ILL.Patron
 
                 try
                 {
-                    url = _config.LibPSearchUrl + "/api-search?apikey=" + _config.LibPSearchApiKey + "&pnr=" + cidOrPersonnummer;
+                    url = _config.LibPSearchUrl + "/api-search?apikey=" + Uri.EscapeDataString(_config.LibPSearchApiKey ?? "") + "&pnr=" + Uri.EscapeDataString(cidOrPersonnummer ?? "");
                     task = _httpClient.GetStringAsync(url);
                     task.Wait();
                     userData = JsonConvert.DeserializeObject<dynamic>(task.Result);
@@ -62,7 +62,7 @@ namespace Chalmers.ILL.Patron
                 if (userData == null || userData.errorStr != null)
                 {
                     // Try again with email instead
-                    url = _config.LibPSearchUrl + "/api-search?apikey=" + _config.LibPSearchApiKey + "&pnr=" + email;
+                    url = _config.LibPSearchUrl + "/api-search?apikey=" + Uri.EscapeDataString(_config.LibPSearchApiKey ?? "") + "&pnr=" + Uri.EscapeDataString(email ?? "");
                     task = _httpClient.GetStringAsync(url);
                     task.Wait();
                     userData = JsonConvert.DeserializeObject<dynamic>(task.Result);

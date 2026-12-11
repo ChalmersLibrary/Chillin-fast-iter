@@ -23,6 +23,9 @@ namespace Chalmers.ILL.Mail
         // a tenant administrator
         private string[] scopes = new string[] { "https://graph.microsoft.com/.default" };
 
+        // Shared by every instance (IMailWebApi is transient): the app holds MSAL's token cache.
+        private static IConfidentialClientApplication _sharedApp;
+        private static readonly object _appLock = new object();
         private IConfidentialClientApplication _app;
         private HttpClient _httpClient;
         private IChillinConfiguration _config;
@@ -39,10 +42,16 @@ namespace Chalmers.ILL.Mail
         /// <returns>The Service reference</returns>
         public void ConnectToExchangeService(string username, string password)
         {
-            _app = ConfidentialClientApplicationBuilder.Create(_config.MicrosoftGraphClientId)
-                .WithClientSecret(_config.MicrosoftGraphClientSecret)
-                .WithAuthority(new Uri(_config.MicrosoftGraphAuthority))
-                .Build();
+            // Built once per process: later calls reuse the cached token until it nears expiry
+            // instead of fetching a new one for every request.
+            lock (_appLock)
+            {
+                _sharedApp ??= ConfidentialClientApplicationBuilder.Create(_config.MicrosoftGraphClientId)
+                    .WithClientSecret(_config.MicrosoftGraphClientSecret)
+                    .WithAuthority(new Uri(_config.MicrosoftGraphAuthority))
+                    .Build();
+                _app = _sharedApp;
+            }
         }
 
         public string ArchiveMailMessage(MailQueueModel mqm)

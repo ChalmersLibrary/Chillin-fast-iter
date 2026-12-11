@@ -42,7 +42,9 @@ namespace Chalmers.ILL
             var interim = services.BuildServiceProvider();
             var config = interim.GetRequiredService<IChillinConfiguration>();
 
-            services.AddSingleton(new HttpClient());
+            // One client for the app's lifetime, but its connections are renewed now and then, so
+            // a changed DNS record (Graph, FOLIO, PDB) is picked up without a restart.
+            services.AddSingleton(new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }));
 
             // Isolerat läge (fas 6, isolerat läge steg A): every integration seam is registered by
             // one branch or the other, never both, and never conditionally past this point - see
@@ -164,7 +166,7 @@ namespace Chalmers.ILL
             services.AddTransient<IAffiliationDataProvider, PdbAffiliationDataProvider>();
             services.AddTransient<IPersonDataProvider, PdbPersonDataProvider>();
 
-            services.AddSingleton<IFolioConnection>(new FolioConnection(config)); // Singleton to reuse tokens between calls
+            services.AddSingleton<IFolioConnection>(sp => new FolioConnection(config, sp.GetRequiredService<HttpClient>())); // Singleton to reuse tokens between calls
             services.AddTransient<IFolioItemService, FolioItemService>();
             services.AddTransient<IFolioRepository, FolioRepository>();
             services.AddTransient<IFolioService, FolioService>();
